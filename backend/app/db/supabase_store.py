@@ -168,6 +168,8 @@ class SupabaseStore:
                 "attribution_url": t.get("attribution_url", ""),
                 "tags": t.get("tags", []),
                 "lyrics_moments": t.get("lyrics_moments", []),
+                "lyrics_licensed": bool(t.get("lyrics_licensed", False)),
+                "synced_lyrics": t.get("synced_lyrics", []),
                 "trending_score": float(t.get("trending_score", 0.0)),
                 "is_classic": bool(t.get("is_classic", False)),
                 "created_at": t.get("created_at") or now,
@@ -251,6 +253,67 @@ class SupabaseStore:
         for r in rows:
             counts[r["track_id"]] = counts.get(r["track_id"], 0) + 1
         return counts
+
+    async def dislike_track(self, user_id: str, track_id: str) -> None:
+        await self._post(
+            "disliked_tracks",
+            {"user_id": user_id, "track_id": track_id, "created_at": _now_iso()},
+            prefer="resolution=ignore-duplicates,return=minimal",
+        )
+        await self._delete("liked_tracks", {"user_id": f"eq.{user_id}", "track_id": f"eq.{track_id}"})
+
+    async def undislike_track(self, user_id: str, track_id: str) -> None:
+        await self._delete("disliked_tracks", {"user_id": f"eq.{user_id}", "track_id": f"eq.{track_id}"})
+
+    async def get_disliked_track_ids(self, user_id: str) -> list[str]:
+        rows = await self._get("disliked_tracks", {"user_id": f"eq.{user_id}", "select": "track_id"})
+        return [r["track_id"] for r in rows]
+
+    async def get_active_cooldown_track_ids(self, user_id: str, now_iso: str) -> list[str]:
+        rows = await self._get(
+            "user_feed_history",
+            {"user_id": f"eq.{user_id}", "cooldown_until": f"gt.{now_iso}", "select": "track_id"},
+        )
+        return [r["track_id"] for r in rows]
+
+    async def record_feed_shown(
+        self, user_id: str, track_ids: list[str], shown_at: str, cooldown_until: str, session_id: str = ""
+    ) -> None:
+        if not track_ids:
+            return
+        payload = [
+            {
+                "user_id": user_id,
+                "track_id": tid,
+                "shown_at": shown_at,
+                "cooldown_until": cooldown_until,
+                "session_id": session_id,
+            }
+            for tid in track_ids
+        ]
+        await self._post(
+            "user_feed_history",
+            payload,
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+
+    async def mark_feed_played(self, user_id: str, track_id: str, played_at: str) -> None:
+        await self._post(
+            "user_feed_history",
+            {
+                "user_id": user_id,
+                "track_id": track_id,
+                "shown_at": played_at,
+                "played_at": played_at,
+                "cooldown_until": played_at,
+                "session_id": "play",
+            },
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+
+    async def clear_feed_cooldowns(self, user_id: str) -> int:
+        rows = await self._delete("user_feed_history", {"user_id": f"eq.{user_id}"})
+        return len(rows)
 
     async def create_playlist(self, data: dict[str, Any], initial_track_ids: list[str] | None = None) -> dict[str, Any]:
         pid = data.get("id") or str(uuid.uuid4())

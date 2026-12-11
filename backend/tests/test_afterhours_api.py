@@ -121,6 +121,71 @@ def test_automatic_music_taste_refresh_and_dedup(client: TestClient):
     assert b3["profile"]["indian_affinity_pct"] > 50
 
 
+def test_feed_deduplication_across_refreshes_pagination_and_cooldowns(client: TestClient):
+    demo = client.post("/api/auth/demo")
+    headers = {"Authorization": f"Bearer {demo.json()['access_token']}"}
+
+    # Page 1
+    p1 = client.get("/api/music/feed?mode=for_you&limit=10", headers=headers)
+    assert p1.status_code == 200
+    d1 = p1.json()
+    ids1 = [t["id"] for t in d1["tracks"]]
+    assert len(ids1) == 10
+    assert len(set(ids1)) == 10  # No duplicates inside batch
+
+    # Check diversity: no consecutive identical artists
+    artists1 = [t["artist"].strip().lower() for t in d1["tracks"]]
+    for i in range(len(artists1) - 1):
+        assert artists1[i] != artists1[i + 1], f"Consecutive artist repeat at {i}: {artists1[i]}"
+
+    # Page 2 / Simulated Refresh (must NOT repeat any track from Page 1!)
+    p2 = client.get("/api/music/feed?mode=for_you&limit=10", headers=headers)
+    assert p2.status_code == 200
+    d2 = p2.json()
+    ids2 = [t["id"] for t in d2["tracks"]]
+    assert len(ids2) > 0
+    assert len(set(ids2)) == len(ids2)
+    assert set(ids1).isdisjoint(set(ids2)), f"Repeated tracks across refresh: {set(ids1) & set(ids2)}"
+
+    # Dislike a track and verify it does not return even after reset-cooldown
+    disliked_tid = ids1[0]
+    dis = client.post(f"/api/tracks/{disliked_tid}/dislike", headers=headers)
+    assert dis.status_code == 200
+
+    # Lyrics endpoint returns clean metadata
+    lyr = client.get(f"/api/tracks/{ids1[1]}/lyrics")
+    assert lyr.status_code == 200
+    assert "lyrics_licensed" in lyr.json()
+
+    # Reset cooldown restores fresh batch (still excluding disliked track)
+    rst = client.post("/api/music/feed/reset-cooldown", headers=headers)
+    assert rst.status_code == 200
+    assert rst.json()["cleared"] >= 10
+    p3 = client.get("/api/music/feed?mode=for_you&limit=15", headers=headers)
+    assert p3.status_code == 200
+    ids3 = [t["id"] for t in p3.json()["tracks"]]
+    assert len(ids3) > 0
+    assert disliked_tid not in ids3
+
+
+def test_feed_exhausted_state_when_all_tracks_excluded(client: TestClient):
+    seen: list[str] = []
+    exhausted = False
+    for _ in range(10):
+        excl = ",".join(seen)
+        res = client.get(f"/api/music/feed?mode=full_songs&limit=40&exclude_ids={excl}")
+        assert res.status_code == 200
+        body = res.json()
+        new_ids = [t["id"] for t in body["tracks"]]
+        assert set(seen).isdisjoint(set(new_ids))
+        seen.extend(new_ids)
+        if body["exhausted"]:
+            exhausted = True
+            assert body["tracks"] == []
+            break
+    assert exhausted is True
+
+
 def test_save_like_and_activity_control(client: TestClient):
     demo = client.post("/api/auth/demo")
     headers = {"Authorization": f"Bearer {demo.json()['access_token']}"}

@@ -72,6 +72,8 @@ create table if not exists public.tracks (
   attribution_url text not null default '',
   tags jsonb not null default '[]'::jsonb,
   lyrics_moments jsonb not null default '[]'::jsonb,
+  lyrics_licensed boolean not null default false,
+  synced_lyrics jsonb not null default '[]'::jsonb,
   trending_score double precision not null default 0,
   is_classic boolean not null default false,
   created_at timestamptz not null default now()
@@ -86,6 +88,8 @@ alter table public.tracks add column if not exists category_tags jsonb not null 
 alter table public.tracks add column if not exists highlight_start_sec integer not null default 0;
 alter table public.tracks add column if not exists full_song_url text;
 alter table public.tracks add column if not exists youtube_video_id text;
+alter table public.tracks add column if not exists lyrics_licensed boolean not null default false;
+alter table public.tracks add column if not exists synced_lyrics jsonb not null default '[]'::jsonb;
 
 create index if not exists idx_tracks_genre on public.tracks(genre);
 create index if not exists idx_tracks_mood on public.tracks(mood);
@@ -212,6 +216,26 @@ create table if not exists public.user_taste_profiles (
   updated_at timestamptz not null default now()
 );
 
+-- 11. Feed Deduplication History & Dislikes
+create table if not exists public.user_feed_history (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  track_id text not null references public.tracks(id) on delete cascade,
+  shown_at timestamptz not null default now(),
+  played_at timestamptz,
+  cooldown_until timestamptz not null,
+  session_id text not null default '',
+  primary key (user_id, track_id)
+);
+
+create index if not exists idx_feed_history_cooldown on public.user_feed_history(user_id, cooldown_until desc);
+
+create table if not exists public.disliked_tracks (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  track_id text not null references public.tracks(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, track_id)
+);
+
 -- Row Level Security
 alter table public.profiles enable row level security;
 alter table public.user_privacy_settings enable row level security;
@@ -226,6 +250,8 @@ alter table public.music_shares enable row level security;
 alter table public.taste_snapshots enable row level security;
 alter table public.user_follows enable row level security;
 alter table public.user_taste_profiles enable row level security;
+alter table public.user_feed_history enable row level security;
+alter table public.disliked_tracks enable row level security;
 
 drop policy if exists "Public read tracks" on public.tracks;
 create policy "Public read tracks" on public.tracks for select using (true);
@@ -262,6 +288,12 @@ create policy "Manage own follows" on public.user_follows for all using (auth.ui
 
 drop policy if exists "Manage own taste profile cache" on public.user_taste_profiles;
 create policy "Manage own taste profile cache" on public.user_taste_profiles for all using (auth.uid() = user_id);
+
+drop policy if exists "Manage own feed history" on public.user_feed_history;
+create policy "Manage own feed history" on public.user_feed_history for all using (auth.uid() = user_id);
+
+drop policy if exists "Manage own dislikes" on public.disliked_tracks;
+create policy "Manage own dislikes" on public.disliked_tracks for all using (auth.uid() = user_id);
 
 -- Refresh PostgREST schema cache
 notify pgrst, 'reload schema';

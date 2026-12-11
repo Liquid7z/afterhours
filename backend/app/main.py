@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI):
     catalog = MusicCatalogService(
         jamendo_client_id=settings.jamendo_client_id,
         youtube_api_key=settings.youtube_api_key,
+        musixmatch_api_key=settings.musixmatch_api_key,
     )
     app.state.storage_warning = None
     await store.init()

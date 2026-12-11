@@ -178,10 +178,35 @@ def build_moments(title: str, artist: str, mood: str, decade: str, genre: str, r
     ]
 
 
+def parse_timestamped_lyrics(text: str) -> list[dict[str, Any]]:
+    """Parse genuine LRC ([mm:ss.xx]) or artist timestamped lines (0:15 ...) when legitimately present."""
+    if not text:
+        return []
+    lrc_pattern = re.compile(r"\[(\d{1,2}):(\d{2})(?:\.\d{1,3})?\]\s*(.+)")
+    ts_pattern = re.compile(r"(?:^|\n)\s*(\d{1,2}):(\d{2})\s*[-–—]?\s*(.+)")
+    parsed: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        m = lrc_pattern.search(line)
+        if m:
+            sec = int(m.group(1)) * 60 + int(m.group(2))
+            body = m.group(3).strip()
+            if body:
+                parsed.append({"time_sec": sec, "line": body[:140], "mood_note": "Lyric"})
+    if len(parsed) >= 3:
+        return parsed[:40]
+    for m in ts_pattern.finditer(text):
+        sec = int(m.group(1)) * 60 + int(m.group(2))
+        body = m.group(3).strip()
+        if body and len(body) > 4:
+            parsed.append({"time_sec": sec, "line": body[:140], "mood_note": "Cue"})
+    return parsed[:40] if len(parsed) >= 3 else []
+
+
 class MusicCatalogService:
-    def __init__(self, jamendo_client_id: str = "", youtube_api_key: str = ""):
+    def __init__(self, jamendo_client_id: str = "", youtube_api_key: str = "", musixmatch_api_key: str = ""):
         self.jamendo_client_id = jamendo_client_id.strip()
         self.youtube_api_key = youtube_api_key.strip()
+        self.musixmatch_api_key = musixmatch_api_key.strip()
         self._client = httpx.AsyncClient(timeout=14.0)
         self._itunes_sem = asyncio.Semaphore(3)
         self._archive_sem = asyncio.Semaphore(3)
@@ -244,6 +269,7 @@ class MusicCatalogService:
             cat_tags.append("international")
 
         stream = f"https://api.audius.co/v1/tracks/{tid}/stream"
+        artist_synced = parse_timestamped_lyrics(raw.get("description") or "")
         return {
             "id": f"audius:{tid}",
             "external_source": "audius",
@@ -273,6 +299,8 @@ class MusicCatalogService:
             "attribution_url": attribution_url,
             "tags": tags or [genre, mood, language],
             "lyrics_moments": build_moments(title, artist, mood, decade, genre, region, duration_sec, raw.get("description") or ""),
+            "lyrics_licensed": bool(artist_synced),
+            "synced_lyrics": artist_synced,
             "trending_score": round(trending_score, 2),
             "is_classic": is_classic,
         }
@@ -372,6 +400,8 @@ class MusicCatalogService:
                         "attribution_url": f"https://archive.org/details/{ident}",
                         "tags": [genre, lang, decade, "Full Song"],
                         "lyrics_moments": build_moments(title, artist, mood, decade, genre, region, dur),
+                        "lyrics_licensed": False,
+                        "synced_lyrics": [],
                         "trending_score": 76.0,
                         "is_classic": is_classic or year < 2010,
                     }
@@ -469,6 +499,8 @@ class MusicCatalogService:
             "attribution_url": raw.get("trackViewUrl") or "https://music.apple.com/in",
             "tags": list(dict.fromkeys([genre, mood, language, region, decade])),
             "lyrics_moments": build_moments(title, artist, mood, decade, genre, region, duration_sec),
+            "lyrics_licensed": False,
+            "synced_lyrics": [],
             "trending_score": round(base_score, 2),
             "is_classic": is_classic,
         }
@@ -551,6 +583,8 @@ class MusicCatalogService:
                         "attribution_url": track_url,
                         "tags": list(dict.fromkeys([f"India #{rank}", genre, language, mood])),
                         "lyrics_moments": build_moments(title, artist, mood, decade, genre, region, 30),
+                        "lyrics_licensed": False,
+                        "synced_lyrics": [],
                         "trending_score": round(max(70.0, 102.0 - rank * 0.75), 2),
                         "is_classic": is_classic,
                     }
@@ -789,6 +823,68 @@ class MusicCatalogService:
                         existing["chart_source"] = track["chart_source"]
                 else:
                     deduped[track["id"]] = track
+        return list(deduped.values())
+
+    async def fetch_licensed_synced_lyrics(self, title: str, artist: str) -> tuple[bool, list[dict[str, Any]]]:
+        """Fetch authorized time-synced lyrics only when MUSIXMATCH_API_KEY is configured."""
+        if not self.musixmatch_api_key:
+            return False, []
+        try:
+            r = await self._client.get(
+                "https://api.musixmatch.com/ws/1.1/matcher.subtitle.get",
+                params={
+                    "q_track": title,
+                    "q_artist": artist,
+                    "f_subtitle_length": 0,
+                    "f_subtitle_length_max_deviation": 0,
+                    "subtitle_format": "lrc",
+                    "apikey": self.musixmatch_api_key,
+                },
+            )
+            r.raise_for_status()
+            body = r.json().get("message", {}).get("body", {})
+            sub = body.get("subtitle", {}).get("subtitle_body", "")
+            lines = parse_timestamped_lyrics(sub)
+            return bool(lines), lines
+        except Exception as exc:
+            logger.warning("Musixmatch synced lyrics fetch failed: %s", exc)
+            return False, []
+
+    async def fetch_fresh_discovery_batch(self, seed_idx: int = 0) -> list[dict[str, Any]]:
+        """Expand catalog dynamically with diverse Indian regional, indie, classic, and international tracks."""
+        waves = [
+            [
+                ("Sid Sriram Telugu", "in", "Telugu", "Telangana", ["regional_india"]),
+                ("Aditya Gadhvi Gujarati", "in", "Gujarati", "Gujarat", ["regional_india"]),
+                ("Mame Khan Rajasthani", "in", "Rajasthani", "Rajasthan", ["regional_india"]),
+                ("Bhojpuri Pawan Singh", "in", "Bhojpuri", "Bihar", ["regional_india"]),
+            ],
+            [
+                ("When Chai Met Toast", "in", "English", "Kerala", ["emerging_indie"]),
+                ("Shankuraj Konwar", "in", "Assamese", "Assam", ["emerging_indie", "regional_india"]),
+                ("Fossils Bengali", "in", "Bengali", "West Bengal", ["regional_india"]),
+                ("Hanumankind", "in", "English", "Karnataka", ["emerging_indie"]),
+            ],
+            [
+                ("Ilaiyaraaja Tamil", "in", "Tamil", "Tamil Nadu", ["indian_classic"]),
+                ("RD Burman", "in", "Hindi", "West Bengal", ["indian_classic"]),
+                ("Kumar Sanu 90s", "in", "Hindi", "West Bengal", ["indian_classic"]),
+                ("Lucky Ali", "in", "Hindi", "Karnataka", ["indian_classic"]),
+            ],
+        ]
+        chosen = waves[seed_idx % len(waves)]
+        coros = [
+            self.fetch_itunes_search(term, country=c, limit=6, language_hint=lang, state_hint=st, is_indian_hint=True, category_tags=cats)
+            for term, c, lang, st, cats in chosen
+        ]
+        coros.append(self.fetch_audius_search(["indie lofi", "synthwave", "indian fusion"][seed_idx % 3], limit=6))
+        batches = await asyncio.gather(*coros, return_exceptions=True)
+        deduped: dict[str, dict[str, Any]] = {}
+        for batch in batches:
+            if isinstance(batch, Exception):
+                continue
+            for t in batch:
+                deduped[t["id"]] = t
         return list(deduped.values())
 
     async def search_all_sources(self, query: str) -> list[dict[str, Any]]:

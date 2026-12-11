@@ -110,6 +110,8 @@ class SQLiteStore:
               attribution_url TEXT NOT NULL DEFAULT '',
               tags TEXT NOT NULL DEFAULT '[]',
               lyrics_moments TEXT NOT NULL DEFAULT '[]',
+              lyrics_licensed INTEGER NOT NULL DEFAULT 0,
+              synced_lyrics TEXT NOT NULL DEFAULT '[]',
               trending_score REAL NOT NULL DEFAULT 0,
               is_classic INTEGER NOT NULL DEFAULT 0,
               created_at TEXT NOT NULL
@@ -219,6 +221,23 @@ class SQLiteStore:
               last_analyzed_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS user_feed_history (
+              user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+              track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+              shown_at TEXT NOT NULL,
+              played_at TEXT,
+              cooldown_until TEXT NOT NULL,
+              session_id TEXT NOT NULL DEFAULT '',
+              PRIMARY KEY (user_id, track_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS disliked_tracks (
+              user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+              track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+              created_at TEXT NOT NULL,
+              PRIMARY KEY (user_id, track_id)
+            );
             """
         )
         c.commit()
@@ -252,6 +271,10 @@ class SQLiteStore:
             c.execute("ALTER TABLE tracks ADD COLUMN full_song_url TEXT")
         if "youtube_video_id" not in track_cols:
             c.execute("ALTER TABLE tracks ADD COLUMN youtube_video_id TEXT")
+        if "lyrics_licensed" not in track_cols:
+            c.execute("ALTER TABLE tracks ADD COLUMN lyrics_licensed INTEGER NOT NULL DEFAULT 0")
+        if "synced_lyrics" not in track_cols:
+            c.execute("ALTER TABLE tracks ADD COLUMN synced_lyrics TEXT NOT NULL DEFAULT '[]'")
         c.commit()
 
     def _row_to_user(self, row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -279,9 +302,11 @@ class SQLiteStore:
         d["is_preview"] = bool(d.get("is_preview", 0))
         d["is_classic"] = bool(d.get("is_classic", 0))
         d["is_indian"] = bool(d.get("is_indian", 1))
+        d["lyrics_licensed"] = bool(d.get("lyrics_licensed", 0))
         d["tags"] = _jloads(d.get("tags"), [])
         d["category_tags"] = _jloads(d.get("category_tags"), [])
         d["lyrics_moments"] = _jloads(d.get("lyrics_moments"), [])
+        d["synced_lyrics"] = _jloads(d.get("synced_lyrics"), [])
         return d
 
     def _row_to_privacy(self, row: sqlite3.Row | None, user_id: str) -> dict[str, Any]:
@@ -466,14 +491,16 @@ class SQLiteStore:
                   language, region, state, is_indian, chart_rank, chart_source, category_tags,
                   decade, release_year, duration_sec, highlight_start_sec, stream_url, full_song_url, youtube_video_id, is_preview,
                   artwork_url, license_note, attribution_url, tags, lyrics_moments,
-                  trending_score, is_classic, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  lyrics_licensed, synced_lyrics, trending_score, is_classic, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                   stream_url = excluded.stream_url,
                   full_song_url = COALESCE(excluded.full_song_url, tracks.full_song_url),
                   youtube_video_id = COALESCE(excluded.youtube_video_id, tracks.youtube_video_id),
                   artwork_url = CASE WHEN excluded.artwork_url != '' THEN excluded.artwork_url ELSE tracks.artwork_url END,
                   state = CASE WHEN excluded.state != '' THEN excluded.state ELSE tracks.state END,
+                  lyrics_licensed = MAX(tracks.lyrics_licensed, excluded.lyrics_licensed),
+                  synced_lyrics = CASE WHEN excluded.synced_lyrics != '[]' THEN excluded.synced_lyrics ELSE tracks.synced_lyrics END,
                   trending_score = MAX(tracks.trending_score, excluded.trending_score),
                   chart_rank = COALESCE(excluded.chart_rank, tracks.chart_rank),
                   chart_source = CASE WHEN excluded.chart_source != '' THEN excluded.chart_source ELSE tracks.chart_source END,
@@ -508,6 +535,8 @@ class SQLiteStore:
                     t.get("attribution_url", ""),
                     json.dumps(t.get("tags", [])),
                     json.dumps(t.get("lyrics_moments", [])),
+                    int(bool(t.get("lyrics_licensed", False))),
+                    json.dumps(t.get("synced_lyrics", [])),
                     float(t.get("trending_score", 0.0)),
                     int(bool(t.get("is_classic", False))),
                     t.get("created_at") or now,
@@ -651,6 +680,78 @@ class SQLiteStore:
             .fetchall()
         )
         return {r["track_id"]: int(r["cnt"]) for r in rows}
+
+    async def dislike_track(self, user_id: str, track_id: str) -> None:
+        c = self._c()
+        c.execute(
+            "INSERT OR IGNORE INTO disliked_tracks (user_id, track_id, created_at) VALUES (?, ?, ?)",
+            (user_id, track_id, _now_iso()),
+        )
+        c.execute("DELETE FROM liked_tracks WHERE user_id = ? AND track_id = ?", (user_id, track_id))
+        c.commit()
+
+    async def undislike_track(self, user_id: str, track_id: str) -> None:
+        c = self._c()
+        c.execute("DELETE FROM disliked_tracks WHERE user_id = ? AND track_id = ?", (user_id, track_id))
+        c.commit()
+
+    async def get_disliked_track_ids(self, user_id: str) -> list[str]:
+        rows = (
+            self._c()
+            .execute("SELECT track_id FROM disliked_tracks WHERE user_id = ? ORDER BY created_at DESC", (user_id,))
+            .fetchall()
+        )
+        return [r["track_id"] for r in rows]
+
+    async def get_active_cooldown_track_ids(self, user_id: str, now_iso: str) -> list[str]:
+        rows = (
+            self._c()
+            .execute(
+                "SELECT track_id FROM user_feed_history WHERE user_id = ? AND cooldown_until > ?",
+                (user_id, now_iso),
+            )
+            .fetchall()
+        )
+        return [r["track_id"] for r in rows]
+
+    async def record_feed_shown(
+        self, user_id: str, track_ids: list[str], shown_at: str, cooldown_until: str, session_id: str = ""
+    ) -> None:
+        if not track_ids:
+            return
+        c = self._c()
+        for tid in track_ids:
+            c.execute(
+                """
+                INSERT INTO user_feed_history (user_id, track_id, shown_at, cooldown_until, session_id)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, track_id) DO UPDATE SET
+                  shown_at = excluded.shown_at,
+                  cooldown_until = excluded.cooldown_until,
+                  session_id = excluded.session_id
+                """,
+                (user_id, tid, shown_at, cooldown_until, session_id),
+            )
+        c.commit()
+
+    async def mark_feed_played(self, user_id: str, track_id: str, played_at: str) -> None:
+        c = self._c()
+        c.execute(
+            """
+            INSERT INTO user_feed_history (user_id, track_id, shown_at, played_at, cooldown_until, session_id)
+            VALUES (?, ?, ?, ?, ?, 'play')
+            ON CONFLICT(user_id, track_id) DO UPDATE SET
+              played_at = excluded.played_at
+            """,
+            (user_id, track_id, played_at, played_at, played_at),
+        )
+        c.commit()
+
+    async def clear_feed_cooldowns(self, user_id: str) -> int:
+        c = self._c()
+        cur = c.execute("DELETE FROM user_feed_history WHERE user_id = ?", (user_id,))
+        c.commit()
+        return cur.rowcount
 
     async def create_playlist(
         self, data: dict[str, Any], initial_track_ids: list[str] | None = None

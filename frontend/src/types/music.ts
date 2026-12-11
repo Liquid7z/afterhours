@@ -33,12 +33,23 @@ export interface Track {
   attribution_url: string;
   tags: string[];
   lyrics_moments: TrackMoment[];
+  lyrics_licensed?: boolean;
+  synced_lyrics?: TrackMoment[];
   trending_score: number;
   popularity_score?: number;
   is_classic: boolean;
   liked_by_me: boolean;
+  disliked_by_me?: boolean;
   likes_count: number;
   recommendation_reason?: string | null;
+}
+
+export interface FeedPageResponse {
+  tracks: Track[];
+  exhausted: boolean;
+  cooldown_count: number;
+  total_catalog: number;
+  cooldown_hours: number;
 }
 
 export interface IndianStateInfo {
@@ -134,6 +145,7 @@ export interface TasteRefreshResponse {
   signal_fingerprint: string;
   profile: TasteProfile;
   feed_tracks?: Track[] | null;
+  feed_exhausted?: boolean;
 }
 
 export interface TasteMatch {

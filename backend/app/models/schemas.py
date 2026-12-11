@@ -111,9 +111,12 @@ class TrackOut(BaseModel):
     attribution_url: str = ""
     tags: list[str] = Field(default_factory=list)
     lyrics_moments: list[TrackMoment] = Field(default_factory=list)
+    lyrics_licensed: bool = False
+    synced_lyrics: list[TrackMoment] = Field(default_factory=list)
     trending_score: float = 0.0
     is_classic: bool = False
     liked_by_me: bool = False
+    disliked_by_me: bool = False
     likes_count: int = 0
     comments_count: int = 0
     vibes_count: int = 0
@@ -128,6 +131,7 @@ class InteractionCreate(BaseModel):
         "skip",
         "like",
         "unlike",
+        "dislike",
         "save_playlist",
         "comment",
         "vibe_post",

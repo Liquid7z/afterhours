@@ -15,6 +15,16 @@ type TasteRefreshState = "idle" | "syncing" | "recomputed" | "unchanged" | "offl
 
 const TASTE_CACHE_KEY = "afterhours_taste_cache";
 const FEED_CACHE_KEY = "afterhours_feed_cache";
+const GUEST_SEEN_KEY = "afterhours_guest_seen_ids";
+
+function getSessionId(): string {
+  let sid = sessionStorage.getItem("afterhours_session_id");
+  if (!sid) {
+    sid = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    sessionStorage.setItem("afterhours_session_id", sid);
+  }
+  return sid;
+}
 
 function readCachedJson<T>(key: string): T | null {
   try {
@@ -33,6 +43,13 @@ function writeCachedJson(key: string, value: unknown): void {
   }
 }
 
+function appendGuestSeen(ids: string[]): string[] {
+  const prev = readCachedJson<string[]>(GUEST_SEEN_KEY) || [];
+  const merged = Array.from(new Set([...prev, ...ids])).slice(-150);
+  writeCachedJson(GUEST_SEEN_KEY, merged);
+  return merged;
+}
+
 const AfterhoursShell: React.FC<{
   user: UserProfile | null;
   privacy: PrivacySettings | null;
@@ -41,7 +58,12 @@ const AfterhoursShell: React.FC<{
   tasteProfile: TasteProfile | null;
   loadingTaste: boolean;
   refreshState: TasteRefreshState;
-  triggerTasteRefresh: (options?: { force?: boolean; mode?: "for_you" | "trending" | "full_songs" }) => Promise<Track[] | null>;
+  triggerTasteRefresh: (options?: {
+    force?: boolean;
+    includeFeed?: boolean;
+    mode?: "for_you" | "trending" | "full_songs";
+    excludeIds?: string[];
+  }) => Promise<{ tracks: Track[] | null; exhausted: boolean }>;
   showAuthModal: boolean;
   setShowAuthModal: (v: boolean) => void;
   showOnboarding: boolean;
@@ -60,10 +82,12 @@ const AfterhoursShell: React.FC<{
   showOnboarding,
   setShowOnboarding,
 }) => {
-  const { updateTrackInQueue } = useAudioPlayer();
+  const { updateTrackInQueue, removeTrackFromQueue } = useAudioPlayer();
   const [page, setPage] = useState<NavPage>("scroll");
   const [feedMode, setFeedMode] = useState<"for_you" | "trending" | "full_songs">("for_you");
-  const [feedTracks, setFeedTracks] = useState<Track[]>(() => readCachedJson<Track[]>(FEED_CACHE_KEY) || []);
+  const [feedTracks, setFeedTracks] = useState<Track[]>([]);
+  const [feedExhausted, setFeedExhausted] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(!navigator.onLine);
   const initialMountSyncedRef = useRef<string | null>(null);
@@ -76,7 +100,7 @@ const AfterhoursShell: React.FC<{
   useEffect(() => {
     const onOnline = () => {
       setIsOffline(false);
-      if (user) void triggerTasteRefresh({ mode: feedMode });
+      if (user) void triggerTasteRefresh({ includeFeed: false, mode: feedMode });
     };
     const onOffline = () => setIsOffline(true);
     window.addEventListener("online", onOnline);
@@ -87,44 +111,82 @@ const AfterhoursShell: React.FC<{
     };
   }, [user, feedMode, triggerTasteRefresh]);
 
-  const loadFeed = useCallback(
-    async (mode: "for_you" | "trending" | "full_songs" = feedMode) => {
+  const loadInitialFeed = useCallback(
+    async (mode: "for_you" | "trending" | "full_songs" = feedMode, exclude: string[] = []) => {
       try {
-        const res = await api.getFeed(mode);
+        const guestSeen = user ? [] : readCachedJson<string[]>(GUEST_SEEN_KEY) || [];
+        const allExclude = Array.from(new Set([...exclude, ...guestSeen]));
+        const res = await api.getFeed(mode, { limit: 12, excludeIds: allExclude, sessionId: getSessionId() });
         setFeedTracks(res.tracks);
-        writeCachedJson(FEED_CACHE_KEY, res.tracks);
+        setFeedExhausted(res.exhausted);
+        if (res.tracks.length > 0) {
+          writeCachedJson(FEED_CACHE_KEY, res.tracks);
+          if (!user) appendGuestSeen(res.tracks.map((t) => t.id));
+        }
       } catch {
         const cached = readCachedJson<Track[]>(FEED_CACHE_KEY);
-        if (cached?.length && feedTracks.length === 0) {
-          setFeedTracks(cached);
-        }
+        if (cached?.length) setFeedTracks(cached);
       }
     },
-    [feedMode],
+    [feedMode, user],
   );
 
-  // Automatic asynchronous taste refresh on page reload / app mount or login
+  // On mount / reload / mode change: fetch fresh non-repeating batch (and async taste refresh when signed in)
   useEffect(() => {
+    const syncKey = `${user?.id || "guest"}:${feedMode}`;
+    if (initialMountSyncedRef.current === syncKey) return;
+    initialMountSyncedRef.current = syncKey;
+
     if (!user) {
-      initialMountSyncedRef.current = null;
-      void loadFeed(feedMode);
+      void loadInitialFeed(feedMode);
       return;
     }
 
-    const syncKey = `${user.id}:${feedMode}`;
-    if (initialMountSyncedRef.current !== syncKey) {
-      initialMountSyncedRef.current = syncKey;
-      // Non-blocking background taste refresh & feed update
-      void triggerTasteRefresh({ mode: feedMode }).then((updatedFeed) => {
-        if (updatedFeed && updatedFeed.length > 0) {
-          setFeedTracks(updatedFeed);
-          writeCachedJson(FEED_CACHE_KEY, updatedFeed);
-        } else if (feedTracks.length === 0) {
-          void loadFeed(feedMode);
-        }
-      });
+    void triggerTasteRefresh({ includeFeed: true, mode: feedMode }).then((res) => {
+      if (res.tracks !== null) {
+        setFeedTracks(res.tracks);
+        setFeedExhausted(res.exhausted);
+        if (res.tracks.length > 0) writeCachedJson(FEED_CACHE_KEY, res.tracks);
+      } else {
+        void loadInitialFeed(feedMode);
+      }
+    });
+  }, [user?.id, feedMode, triggerTasteRefresh, loadInitialFeed]);
+
+  const loadMoreFeed = useCallback(async () => {
+    if (loadingMore || feedExhausted) return;
+    setLoadingMore(true);
+    try {
+      const currentIds = feedTracks.map((t) => t.id);
+      const guestSeen = user ? [] : readCachedJson<string[]>(GUEST_SEEN_KEY) || [];
+      const excludeIds = Array.from(new Set([...currentIds, ...guestSeen]));
+      const res = await api.getFeed(feedMode, { limit: 10, excludeIds, sessionId: getSessionId() });
+      const existingSet = new Set(currentIds);
+      const freshOnly = res.tracks.filter((t) => !existingSet.has(t.id));
+      if (freshOnly.length > 0) {
+        setFeedTracks((prev) => [...prev, ...freshOnly]);
+        if (!user) appendGuestSeen(freshOnly.map((t) => t.id));
+      }
+      setFeedExhausted(res.exhausted || freshOnly.length === 0);
+    } finally {
+      setLoadingMore(false);
     }
-  }, [user?.id, feedMode, triggerTasteRefresh, loadFeed]);
+  }, [loadingMore, feedExhausted, feedTracks, feedMode, user]);
+
+  const handleResetCooldown = async () => {
+    try {
+      if (user) {
+        await api.resetFeedCooldown();
+      } else {
+        localStorage.removeItem(GUEST_SEEN_KEY);
+      }
+      setFeedExhausted(false);
+      await loadInitialFeed(feedMode);
+      notify("Feed cooldown cleared — discovering fresh tracks!");
+    } catch {
+      notify("Unable to reset feed right now");
+    }
+  };
 
   const handleLike = async (track: Track) => {
     if (!user) {
@@ -137,9 +199,25 @@ const AfterhoursShell: React.FC<{
       setFeedTracks((prev) =>
         prev.map((t) => (t.id === track.id ? { ...t, liked_by_me: res.liked, likes_count: res.likes_count } : t)),
       );
-      void triggerTasteRefresh({ mode: feedMode });
+      void triggerTasteRefresh({ includeFeed: false, mode: feedMode });
     } catch {
       notify("Unable to update like while offline");
+    }
+  };
+
+  const handleDislike = async (track: Track) => {
+    if (!user) {
+      setShowAuthModal(true);
+      return;
+    }
+    try {
+      await api.dislikeTrack(track.id);
+      removeTrackFromQueue(track.id);
+      setFeedTracks((prev) => prev.filter((t) => t.id !== track.id));
+      void triggerTasteRefresh({ includeFeed: false, mode: feedMode });
+      notify(`Marked "${track.title}" as Not Interested`);
+    } catch {
+      notify("Unable to update preference while offline");
     }
   };
 
@@ -150,7 +228,7 @@ const AfterhoursShell: React.FC<{
     }
     try {
       await api.saveTrack(track.id);
-      void triggerTasteRefresh({ mode: feedMode });
+      void triggerTasteRefresh({ includeFeed: false, mode: feedMode });
       notify(`Saved "${track.title}"`);
     } catch {
       notify("Unable to save track while offline");
@@ -175,9 +253,10 @@ const AfterhoursShell: React.FC<{
   const handleLogout = () => {
     setToken(null);
     localStorage.removeItem(TASTE_CACHE_KEY);
+    initialMountSyncedRef.current = null;
     setUser(null);
     setPrivacy(null);
-    void loadFeed(feedMode);
+    void loadInitialFeed(feedMode);
   };
 
   const navItems: Array<{ id: NavPage; label: string; icon: React.FC<{ className?: string }> }> = [
@@ -223,7 +302,6 @@ const AfterhoursShell: React.FC<{
             })}
           </nav>
 
-          {/* Subtle non-blocking taste refresh status */}
           {user && (
             <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-[11px]">
               {refreshState === "syncing" && (
@@ -231,15 +309,11 @@ const AfterhoursShell: React.FC<{
                   <RefreshCw className="h-3 w-3 animate-spin" /> Refreshing Music DNA...
                 </span>
               )}
-              {refreshState === "recomputed" && (
-                <span className="text-emerald-300 font-medium">Music DNA refreshed</span>
-              )}
-              {refreshState === "unchanged" && (
-                <span className="text-slate-400">Music DNA up to date</span>
-              )}
+              {refreshState === "recomputed" && <span className="text-emerald-300 font-medium">Music DNA refreshed</span>}
+              {refreshState === "unchanged" && <span className="text-slate-400">Music DNA up to date</span>}
               {(refreshState === "offline" || refreshState === "error" || isOffline) && (
                 <button
-                  onClick={() => void triggerTasteRefresh({ force: true, mode: feedMode })}
+                  onClick={() => void triggerTasteRefresh({ force: true, includeFeed: false, mode: feedMode })}
                   className="flex items-center gap-1.5 text-amber-300 hover:text-amber-200"
                 >
                   <WifiOff className="h-3 w-3" /> Offline cache • Tap to retry
@@ -284,39 +358,41 @@ const AfterhoursShell: React.FC<{
       </aside>
 
       {/* Main Stage */}
-      <div className="flex-1 lg:pl-60 pb-32 lg:pb-24">
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-white/10 bg-[#07070d]/85 px-4 sm:px-6 py-3 backdrop-blur-xl lg:hidden">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-rose-500">
-              <Disc3 className="h-4 w-4 text-white" />
+      <div className={`flex-1 lg:pl-60 ${page === "scroll" ? "pb-16 lg:pb-0" : "pb-32 lg:pb-24"}`}>
+        {page !== "scroll" && (
+          <header className="sticky top-0 z-20 flex items-center justify-between border-b border-white/10 bg-[#07070d]/85 px-4 sm:px-6 py-3 backdrop-blur-xl lg:hidden">
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-rose-500">
+                <Disc3 className="h-4 w-4 text-white" />
+              </div>
+              <span className="font-display text-base font-extrabold tracking-tight">AFTERHOURS 🇮🇳</span>
             </div>
-            <span className="font-display text-base font-extrabold tracking-tight">AFTERHOURS 🇮🇳</span>
-          </div>
-          <div className="flex items-center gap-2">
-            {refreshState === "syncing" && <RefreshCw className="h-3.5 w-3.5 animate-spin text-cyan-300" />}
-            {!user ? (
-              <button
-                onClick={() => setShowAuthModal(true)}
-                className="inline-flex items-center gap-1 rounded-full bg-orange-500 px-3.5 py-1.5 text-xs font-semibold text-white"
-              >
-                <LogIn className="h-3.5 w-3.5" /> Sign In
-              </button>
-            ) : (
-              <button onClick={() => setPage("dna")} className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold">
-                {user.display_name}
-              </button>
-            )}
-          </div>
-        </header>
+            <div className="flex items-center gap-2">
+              {refreshState === "syncing" && <RefreshCw className="h-3.5 w-3.5 animate-spin text-cyan-300" />}
+              {!user ? (
+                <button
+                  onClick={() => setShowAuthModal(true)}
+                  className="inline-flex items-center gap-1 rounded-full bg-orange-500 px-3.5 py-1.5 text-xs font-semibold text-white"
+                >
+                  <LogIn className="h-3.5 w-3.5" /> Sign In
+                </button>
+              ) : (
+                <button onClick={() => setPage("dna")} className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold">
+                  {user.display_name}
+                </button>
+              )}
+            </div>
+          </header>
+        )}
 
-        <main className="mx-auto max-w-6xl p-3 sm:p-6">
+        <main className={page === "scroll" ? "mx-auto max-w-4xl sm:p-4" : "mx-auto max-w-6xl p-3 sm:p-6"}>
           {(isOffline || refreshState === "offline") && (
             <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
               <span className="inline-flex items-center gap-2">
                 <WifiOff className="h-3.5 w-3.5" /> Offline or connection interrupted — showing saved Music DNA & tracks.
               </span>
               <button
-                onClick={() => void triggerTasteRefresh({ force: true, mode: feedMode })}
+                onClick={() => void triggerTasteRefresh({ force: true, includeFeed: false, mode: feedMode })}
                 className="rounded-lg bg-amber-400/20 px-2.5 py-1 font-semibold hover:bg-amber-400/30"
               >
                 Retry
@@ -328,8 +404,18 @@ const AfterhoursShell: React.FC<{
             <ScrollDiscoveryView
               tracks={feedTracks}
               feedMode={feedMode}
-              onChangeMode={setFeedMode}
+              exhausted={feedExhausted}
+              loadingMore={loadingMore}
+              onChangeMode={(m) => {
+                initialMountSyncedRef.current = null;
+                setFeedExhausted(false);
+                setFeedMode(m);
+              }}
+              onLoadMore={loadMoreFeed}
+              onResetCooldown={handleResetCooldown}
+              onOpenHub={() => setPage("hub")}
               onLike={handleLike}
+              onDislike={handleDislike}
               onSave={handleSave}
               onShare={handleShare}
             />
@@ -344,9 +430,7 @@ const AfterhoursShell: React.FC<{
             />
           )}
 
-          {page === "states" && (
-            <IndianStatesView onLike={handleLike} onSave={handleSave} onShare={handleShare} />
-          )}
+          {page === "states" && <IndianStatesView onLike={handleLike} onSave={handleSave} onShare={handleShare} />}
 
           {page === "dna" && (
             <MyMusicDnaView
@@ -358,24 +442,24 @@ const AfterhoursShell: React.FC<{
               onRequireAuth={() => setShowAuthModal(true)}
               onEditInterests={() => setShowOnboarding(true)}
               onForceRefresh={() => {
-                void triggerTasteRefresh({ force: true, mode: feedMode }).then((updatedFeed) => {
-                  if (updatedFeed?.length) setFeedTracks(updatedFeed);
+                void triggerTasteRefresh({ force: true, includeFeed: true, mode: feedMode }).then((res) => {
+                  if (res.tracks?.length) setFeedTracks(res.tracks);
                 });
               }}
               onPrivacyUpdated={(p) => {
                 setPrivacy(p);
-                void triggerTasteRefresh({ mode: feedMode });
+                void triggerTasteRefresh({ includeFeed: false, mode: feedMode });
               }}
             />
           )}
         </main>
       </div>
 
-      {/* Persistent Player */}
-      <PersistentPlayer onLike={handleLike} onSave={handleSave} onShare={handleShare} />
+      {/* Persistent Player (mini bar hidden on full-screen Scroll tab) */}
+      <PersistentPlayer hideMiniBar={page === "scroll"} onLike={handleLike} onSave={handleSave} onShare={handleShare} />
 
       {/* Mobile Bottom Nav */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 flex lg:hidden border-t border-white/10 bg-[#0b0b14]/95 backdrop-blur-xl">
+      <nav className="fixed bottom-0 inset-x-0 z-40 flex lg:hidden border-t border-white/10 bg-[#0b0b14]/95 backdrop-blur-xl h-16">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = page === item.id;
@@ -383,7 +467,7 @@ const AfterhoursShell: React.FC<{
             <button
               key={item.id}
               onClick={() => setPage(item.id)}
-              className={`flex flex-1 flex-col items-center py-2.5 text-[10px] font-semibold ${
+              className={`flex flex-1 flex-col items-center justify-center text-[10px] font-semibold ${
                 active ? "text-orange-400" : "text-slate-400"
               }`}
             >
@@ -403,6 +487,7 @@ const AfterhoursShell: React.FC<{
       {showAuthModal && (
         <AuthModal
           onAuthenticated={(u, p) => {
+            initialMountSyncedRef.current = null;
             setUser(u);
             setPrivacy(p);
             setShowAuthModal(false);
@@ -418,8 +503,8 @@ const AfterhoursShell: React.FC<{
           onSaved={(updated) => {
             setUser(updated);
             setShowOnboarding(false);
-            void triggerTasteRefresh({ force: true, mode: feedMode }).then((updatedFeed) => {
-              if (updatedFeed?.length) setFeedTracks(updatedFeed);
+            void triggerTasteRefresh({ force: true, includeFeed: true, mode: feedMode }).then((res) => {
+              if (res.tracks?.length) setFeedTracks(res.tracks);
             });
           }}
           onClose={() => setShowOnboarding(false)}
@@ -437,43 +522,42 @@ export function App() {
   const [refreshState, setRefreshState] = useState<TasteRefreshState>("idle");
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const inFlightRefreshRef = useRef<Promise<Track[] | null> | null>(null);
 
   const triggerTasteRefresh = useCallback(
-    async (options?: { force?: boolean; mode?: "for_you" | "trending" | "full_songs" }): Promise<Track[] | null> => {
+    async (options?: {
+      force?: boolean;
+      includeFeed?: boolean;
+      mode?: "for_you" | "trending" | "full_songs";
+      excludeIds?: string[];
+    }): Promise<{ tracks: Track[] | null; exhausted: boolean }> => {
       if (!localStorage.getItem("afterhours_token")) {
         setTasteProfile(null);
         setRefreshState("idle");
-        return null;
-      }
-      if (inFlightRefreshRef.current && !options?.force) {
-        return inFlightRefreshRef.current;
+        return { tracks: null, exhausted: false };
       }
 
-      const task = (async () => {
-        setRefreshState("syncing");
-        if (!tasteProfile) setLoadingTaste(true);
-        try {
-          const res = await api.refreshTaste({
-            force: options?.force,
-            includeFeed: true,
-            feedMode: options?.mode || "for_you",
-          });
-          setTasteProfile(res.profile);
-          writeCachedJson(TASTE_CACHE_KEY, res.profile);
-          setRefreshState(res.refreshed ? "recomputed" : "unchanged");
-          return res.feed_tracks ?? null;
-        } catch {
-          setRefreshState(navigator.onLine ? "error" : "offline");
-          return null;
-        } finally {
-          setLoadingTaste(false);
-          inFlightRefreshRef.current = null;
-        }
-      })();
-
-      inFlightRefreshRef.current = task;
-      return task;
+      setRefreshState("syncing");
+      if (!tasteProfile) setLoadingTaste(true);
+      try {
+        const res = await api.refreshTaste({
+          force: options?.force,
+          includeFeed: options?.includeFeed ?? false,
+          feedMode: options?.mode || "for_you",
+          excludeIds: options?.excludeIds,
+        });
+        setTasteProfile(res.profile);
+        writeCachedJson(TASTE_CACHE_KEY, res.profile);
+        setRefreshState(res.refreshed ? "recomputed" : "unchanged");
+        return {
+          tracks: res.feed_tracks ?? null,
+          exhausted: Boolean(res.feed_exhausted),
+        };
+      } catch {
+        setRefreshState(navigator.onLine ? "error" : "offline");
+        return { tracks: null, exhausted: false };
+      } finally {
+        setLoadingTaste(false);
+      }
     },
     [tasteProfile],
   );
@@ -492,7 +576,10 @@ export function App() {
   }, []);
 
   return (
-    <AudioPlayerProvider isAuthenticated={Boolean(user)} onActivityRecorded={() => void triggerTasteRefresh()}>
+    <AudioPlayerProvider
+      isAuthenticated={Boolean(user)}
+      onActivityRecorded={() => void triggerTasteRefresh({ includeFeed: false })}
+    >
       <AfterhoursShell
         user={user}
         privacy={privacy}

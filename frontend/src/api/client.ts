@@ -1,5 +1,6 @@
 import type {
   AuthResponse,
+  FeedPageResponse,
   IndianStateInfo,
   PrivacySettings,
   SingerCard,
@@ -7,6 +8,7 @@ import type {
   TasteProfile,
   TasteRefreshResponse,
   Track,
+  TrackMoment,
   UserProfile,
 } from "../types/music";
 
@@ -73,8 +75,17 @@ export const api = {
 
   clearHistory: () => request<{ cleared: number }>("/api/me/history", { method: "DELETE" }),
 
-  getFeed: (mode: "for_you" | "trending" | "full_songs" = "for_you") =>
-    request<{ tracks: Track[] }>(`/api/music/feed?mode=${mode}&limit=30`),
+  getFeed: (
+    mode: "for_you" | "trending" | "full_songs" = "for_you",
+    options?: { limit?: number; excludeIds?: string[]; sessionId?: string },
+  ) => {
+    const q = new URLSearchParams({ mode, limit: String(options?.limit ?? 12) });
+    if (options?.excludeIds?.length) q.set("exclude_ids", options.excludeIds.join(","));
+    if (options?.sessionId) q.set("session_id", options.sessionId);
+    return request<FeedPageResponse>(`/api/music/feed?${q.toString()}`);
+  },
+
+  resetFeedCooldown: () => request<{ cleared: number }>("/api/music/feed/reset-cooldown", { method: "POST" }),
 
   getHub: (category: string, singer?: string) => {
     const q = new URLSearchParams({ category });
@@ -120,6 +131,14 @@ export const api = {
   unlikeTrack: (trackId: string) =>
     request<{ liked: boolean; likes_count: number }>(`/api/tracks/${encodeURIComponent(trackId)}/like`, { method: "DELETE" }),
 
+  dislikeTrack: (trackId: string) =>
+    request<{ disliked: boolean }>(`/api/tracks/${encodeURIComponent(trackId)}/dislike`, { method: "POST" }),
+
+  getTrackLyrics: (trackId: string) =>
+    request<{ track_id: string; lyrics_licensed: boolean; synced_lyrics: TrackMoment[]; lyrics_moments: TrackMoment[] }>(
+      `/api/tracks/${encodeURIComponent(trackId)}/lyrics`,
+    ),
+
   saveTrack: (trackId: string) =>
     request<{ saved: boolean }>(`/api/tracks/${encodeURIComponent(trackId)}/save`, { method: "POST" }),
 
@@ -127,11 +146,17 @@ export const api = {
 
   getTasteProfile: () => request<TasteProfile>("/api/taste/profile"),
 
-  refreshTaste: (options?: { force?: boolean; includeFeed?: boolean; feedMode?: "for_you" | "trending" | "full_songs" }) => {
+  refreshTaste: (options?: {
+    force?: boolean;
+    includeFeed?: boolean;
+    feedMode?: "for_you" | "trending" | "full_songs";
+    excludeIds?: string[];
+  }) => {
     const q = new URLSearchParams();
     if (options?.force) q.set("force", "true");
     if (options?.includeFeed !== undefined) q.set("include_feed", String(options.includeFeed));
     if (options?.feedMode) q.set("feed_mode", options.feedMode);
+    if (options?.excludeIds?.length) q.set("exclude_ids", options.excludeIds.join(","));
     const qs = q.toString();
     return request<TasteRefreshResponse>(`/api/taste/refresh${qs ? `?${qs}` : ""}`, { method: "POST" });
   },

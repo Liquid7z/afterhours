@@ -20,10 +20,11 @@ function fmt(sec: number): string {
 }
 
 export const PersistentPlayer: React.FC<{
+  hideMiniBar?: boolean;
   onLike: (t: Track) => void;
   onSave: (t: Track) => void;
   onShare: (t: Track) => void;
-}> = ({ onLike, onSave, onShare }) => {
+}> = ({ hideMiniBar = false, onLike, onSave, onShare }) => {
   const {
     currentTrack,
     playbackMode,
@@ -46,7 +47,8 @@ export const PersistentPlayer: React.FC<{
 
   return (
     <>
-      {/* Persistent Bottom Mini Player */}
+      {/* Persistent Bottom Mini Player (hidden on full-screen Scroll tab) */}
+      {!hideMiniBar && (
       <div className="fixed bottom-16 lg:bottom-4 left-3 right-3 lg:left-64 z-30 rounded-2xl border border-white/15 bg-[#11111e]/95 px-3.5 py-2.5 shadow-2xl backdrop-blur-xl">
         <div className="flex items-center justify-between gap-3">
           <button
@@ -118,6 +120,7 @@ export const PersistentPlayer: React.FC<{
           </div>
         </div>
       </div>
+      )}
 
       {/* Expandable Full-Song Player Sheet */}
       {isFullPlayerOpen && (

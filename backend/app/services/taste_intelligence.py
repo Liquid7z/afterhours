@@ -31,6 +31,7 @@ EVENT_WEIGHTS = {
     "random_keep": 3.5,
     "skip": -1.2,
     "unlike": -3.0,
+    "dislike": -6.0,
 }
 
 

@@ -1,6 +1,6 @@
 import random
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -17,13 +17,12 @@ from app.models.schemas import (
     PrivacySettingsUpdate,
     SignupRequest,
 )
+from app.services.feed_engine import generate_deduped_feed
 from app.services.indian_states import INDIAN_STATES, STATE_BY_SLUG
 from app.services.music_catalog import MusicCatalogService
 from app.services.taste_intelligence import (
     build_taste_profile,
-    compute_taste_vectors,
     refresh_taste_profile_if_needed,
-    score_track_for_user,
 )
 from app.services.tastematch import compute_tastematches
 
@@ -73,10 +72,12 @@ async def _hydrate_tracks(
     tids = [t["id"] for t in tracks]
     like_counts = await store.get_track_like_counts(tids)
     liked_set = set(await store.get_liked_track_ids(user_id)) if user_id else set()
+    disliked_set = set(await store.get_disliked_track_ids(user_id)) if user_id else set()
     return [
         {
             **t,
             "liked_by_me": t["id"] in liked_set,
+            "disliked_by_me": t["id"] in disliked_set,
             "likes_count": like_counts.get(t["id"], 0),
         }
         for t in tracks
@@ -223,47 +224,44 @@ async def clear_history(
 @router.get("/music/feed")
 async def get_scroll_feed(
     mode: str = Query(default="for_you", pattern="^(for_you|trending|full_songs)$"),
-    limit: int = Query(default=30, ge=1, le=60),
+    limit: int = Query(default=12, ge=1, le=40),
+    exclude_ids: str = "",
+    cooldown_hours: float | None = Query(default=None, ge=0.05, le=168.0),
+    session_id: str = "",
     user: dict[str, Any] | None = Depends(get_optional_user),
     store: DatabaseStore = Depends(get_store),
+    catalog: MusicCatalogService = Depends(get_catalog),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    tracks = await store.list_tracks(limit=250)
-    if mode == "full_songs":
-        tracks = [t for t in tracks if not t.get("is_preview")]
+    excl = [x.strip() for x in exclude_ids.split(",") if x.strip()]
+    eff_cooldown = cooldown_hours if cooldown_hours is not None else settings.afterhours_feed_cooldown_hours
+    res = await generate_deduped_feed(
+        store,
+        catalog,
+        mode=mode,
+        limit=limit,
+        exclude_ids=excl,
+        user=user,
+        cooldown_hours=eff_cooldown,
+        session_id=session_id,
+    )
+    hydrated = await _hydrate_tracks(store, res["tracks"], user["id"] if user else None)
+    return {
+        "tracks": hydrated,
+        "exhausted": res["exhausted"],
+        "cooldown_count": res["cooldown_count"],
+        "total_catalog": res["total_catalog"],
+        "cooldown_hours": res["cooldown_hours"],
+    }
 
-    if not user or mode == "trending":
-        # Prioritize Indian tracks + full songs interleaved cleanly for Scroll Discovery
-        indian = [t for t in tracks if t.get("is_indian", True)]
-        full_in = [t for t in indian if not t.get("is_preview")]
-        prev_in = [t for t in indian if t.get("is_preview")]
-        blended: list[dict[str, Any]] = []
-        i, j = 0, 0
-        while len(blended) < limit and (i < len(full_in) or j < len(prev_in)):
-            if i < len(full_in):
-                blended.append(full_in[i])
-                i += 1
-            if j < len(prev_in) and len(blended) < limit:
-                blended.append(prev_in[j])
-                j += 1
-        return {"tracks": await _hydrate_tracks(store, blended or tracks[:limit], user["id"] if user else None)}
 
-    interactions = await store.list_interactions(user["id"], limit=200)
-    liked_ids = await store.get_liked_track_ids(user["id"])
-    playlists = await store.list_playlists(owner_id=user["id"], include_public=True)
-    track_map = {t["id"]: t for t in tracks}
-    vectors = compute_taste_vectors(user, interactions, liked_ids, playlists, track_map)
-    liked_set = set(liked_ids)
-
-    ranked = []
-    for t in tracks:
-        sc, reason = score_track_for_user(t, vectors, liked_set, prioritize_india=True)
-        if not t.get("is_preview"):
-            sc += 4.5  # Boost authorized full-song tracks in Scroll Discovery
-        ranked.append((sc + random.uniform(0, 1.5), reason, t))
-    ranked.sort(key=lambda x: x[0], reverse=True)
-
-    selected = [{**t, "recommendation_reason": reason} for _, reason, t in ranked[:limit]]
-    return {"tracks": await _hydrate_tracks(store, selected, user["id"])}
+@router.post("/music/feed/reset-cooldown")
+async def reset_feed_cooldown(
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    cleared = await store.clear_feed_cooldowns(user["id"])
+    return {"cleared": cleared}
 
 
 # ---------------- INDIA MUSIC HUB (12 DEDICATED CATEGORIES) ----------------
@@ -528,7 +526,77 @@ async def record_interaction(
             "context_mode": body.context_mode,
         }
     )
+    if body.event_type in ("play_start", "play_complete"):
+        await store.mark_feed_played(user["id"], body.track_id, datetime.now(timezone.utc).isoformat())
     return {"recorded": True, "interaction": ev}
+
+
+@router.post("/tracks/{track_id}/dislike")
+async def dislike_track(
+    track_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    if not await store.get_track(track_id):
+        raise HTTPException(status_code=404, detail="Track not found")
+    await store.dislike_track(user["id"], track_id)
+    privacy = await store.get_privacy(user["id"])
+    if privacy.get("save_listening_history", True) and not privacy.get("private_session", False):
+        await store.add_interaction(
+            {
+                "user_id": user["id"],
+                "track_id": track_id,
+                "event_type": "dislike",
+                "listen_seconds": 0,
+                "completion_ratio": 0.0,
+                "time_of_day": _infer_time_of_day(),
+                "context_mode": "scroll",
+            }
+        )
+    return {"disliked": True}
+
+
+@router.delete("/tracks/{track_id}/dislike")
+async def undislike_track(
+    track_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    await store.undislike_track(user["id"], track_id)
+    return {"disliked": False}
+
+
+@router.get("/tracks/{track_id}/lyrics")
+async def get_track_lyrics(
+    track_id: str,
+    store: DatabaseStore = Depends(get_store),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    track = await store.get_track(track_id)
+    if not track:
+        raise HTTPException(status_code=404, detail="Track not found")
+    if track.get("lyrics_licensed") and track.get("synced_lyrics"):
+        return {
+            "track_id": track_id,
+            "lyrics_licensed": True,
+            "synced_lyrics": track["synced_lyrics"],
+            "lyrics_moments": track.get("lyrics_moments", []),
+        }
+    ok, lines = await catalog.fetch_licensed_synced_lyrics(track["title"], track["artist"])
+    if ok and lines:
+        await store.upsert_tracks([{**track, "lyrics_licensed": True, "synced_lyrics": lines}])
+        return {
+            "track_id": track_id,
+            "lyrics_licensed": True,
+            "synced_lyrics": lines,
+            "lyrics_moments": track.get("lyrics_moments", []),
+        }
+    return {
+        "track_id": track_id,
+        "lyrics_licensed": False,
+        "synced_lyrics": [],
+        "lyrics_moments": track.get("lyrics_moments", []),
+    }
 
 
 @router.post("/tracks/{track_id}/like")
@@ -635,21 +703,35 @@ async def refresh_my_taste_profile(
     force: bool = False,
     include_feed: bool = True,
     feed_mode: str = Query(default="for_you", pattern="^(for_you|trending|full_songs)$"),
+    exclude_ids: str = "",
     user: dict[str, Any] = Depends(get_current_user),
     store: DatabaseStore = Depends(get_store),
+    catalog: MusicCatalogService = Depends(get_catalog),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     res = await refresh_taste_profile_if_needed(store, user["id"], force=force)
-    feed_tracks: list[dict[str, Any]] | None = None
-    if include_feed and (res["refreshed"] or feed_mode == "for_you"):
-        feed_res = await get_scroll_feed(mode=feed_mode, limit=30, user=user, store=store)
-        feed_tracks = feed_res["tracks"]
+    feed_res: dict[str, Any] | None = None
+    if include_feed:
+        excl = [x.strip() for x in exclude_ids.split(",") if x.strip()]
+        raw_feed = await generate_deduped_feed(
+            store,
+            catalog,
+            mode=feed_mode,
+            limit=12,
+            exclude_ids=excl,
+            user=user,
+            cooldown_hours=settings.afterhours_feed_cooldown_hours,
+        )
+        hydrated = await _hydrate_tracks(store, raw_feed["tracks"], user["id"])
+        feed_res = {**raw_feed, "tracks": hydrated}
     return {
         "refreshed": res["refreshed"],
         "status": res["status"],
         "last_analyzed_at": res["last_analyzed_at"],
         "signal_fingerprint": res["signal_fingerprint"],
         "profile": res["profile"],
-        "feed_tracks": feed_tracks,
+        "feed_tracks": feed_res["tracks"] if feed_res else None,
+        "feed_exhausted": feed_res["exhausted"] if feed_res else False,
     }
 
 
