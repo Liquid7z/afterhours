@@ -1,0 +1,28 @@
+# AFTERHOURS — SCROLL → DISCOVER → LISTEN 🇮🇳
+
+An original social music discovery and listening web app focused on **full-song playback**, **vertical scroll discovery**, **India Music Hub**, **all 28 Indian states**, **Instagram Reels trends**, **My Music DNA**, and **automatic music taste refresh**.
+
+## Licensed & Authorized Playback Providers
+- **Audius Open Audio API**: Full-length authorized open-audio MP3 streams (`duration >= 45s`) across Hindi, Punjabi, Bollywood, Tamil, Bhojpuri, Sufi, Indian Indie, and global genres.
+- **Internet Archive Open Music**: Full-length public-domain and Creative Commons Indian classical, ghazal, bhajan, folk, and vintage MP3 recordings.
+- **Official YouTube Data API v3 & YouTube IFrame Embed** (when `YOUTUBE_API_KEY` is set in `backend/.env`): Live India Music Most Popular chart with full official embedded playback.
+- **Optional Jamendo API** (when `JAMENDO_CLIENT_ID` is set): Full-length Creative Commons streams.
+- **Apple iTunes India Top Songs RSS & Search API**: Live India Top Charts and regional highlights with 30-second official previews and direct Apple Music full-track links where commercial licensing applies.
+
+## Core Experience (4 Focused Tabs)
+1. **Scroll**: Vertical snap-scroll feed (`For You`, `Trending India`, `Full Songs`) that auto-plays a 30-second highlight (`highlight_start_sec`) on each card, with Like, Save, Share, and tap-to-open **Full Song** playback in the persistent player.
+2. **India Hub**: All 12 dedicated categories (`Trending in India`, `Instagram Reels`, `YouTube Trending`, `Bollywood Hits`, `Punjabi Hits`, `Indian Indie`, `Old Is Gold`, `90s & 2000s`, `New Releases`, `Top Singers`, `Rising Artists`, `Regional Music`) plus tiered **Instagram Reels Music Trends** (`Trending`, `Rising`, `Recently Viral`).
+3. **28 States**: All 28 Indian states with regional genres, popular singers, emerging talent, cultural notes, and live playable songs.
+4. **My Music DNA**: Visual taste percentages (genres, languages, states/regions, moods, decades), favourite singers, personalised recommendations, similar listeners & compatibility, activity-saving toggle, and **automatic fingerprint-based taste refresh** on every reload persisted in `user_taste_profiles` (Supabase/SQLite).
+
+## Run Locally
+```powershell
+# Backend
+cd d:\REA\rea\afterhours\backend
+python -m uvicorn app.main:app --reload --port 8000
+
+# Frontend
+cd d:\REA\rea\afterhours\frontend
+npm run dev
+```
+Open `http://127.0.0.1:5173/`. Run [001_initial_schema.sql](supabase/migrations/001_initial_schema.sql), [002_india_market.sql](supabase/migrations/002_india_market.sql), and [003_taste_profiles_cache.sql](supabase/migrations/003_taste_profiles_cache.sql) in Supabase and set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env` for Supabase Cloud mode.

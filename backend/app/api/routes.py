@@ -1,0 +1,679 @@
+import random
+import uuid
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from app.api.deps import get_catalog, get_current_user, get_optional_user, get_store
+from app.core.config import Settings, get_settings
+from app.core.security import create_access_token, hash_password, verify_password
+from app.db.store import DatabaseStore
+from app.models.schemas import (
+    AuthResponse,
+    InteractionCreate,
+    LoginRequest,
+    PreferencesUpdate,
+    PrivacySettingsUpdate,
+    SignupRequest,
+)
+from app.services.indian_states import INDIAN_STATES, STATE_BY_SLUG
+from app.services.music_catalog import MusicCatalogService
+from app.services.taste_intelligence import (
+    build_taste_profile,
+    compute_taste_vectors,
+    refresh_taste_profile_if_needed,
+    score_track_for_user,
+)
+from app.services.tastematch import compute_tastematches
+
+router = APIRouter(prefix="/api")
+
+TOP_INDIAN_SINGERS = [
+    {"name": "Arijit Singh", "tag": "Bollywood & Soul", "language": "Hindi", "query": "Arijit Singh"},
+    {"name": "Diljit Dosanjh", "tag": "Punjabi Global", "language": "Punjabi", "query": "Diljit Dosanjh"},
+    {"name": "Shreya Ghoshal", "tag": "Pan-India Playback", "language": "Hindi", "query": "Shreya Ghoshal"},
+    {"name": "A.R. Rahman", "tag": "Maestro & Fusion", "language": "Tamil", "query": "AR Rahman"},
+    {"name": "Anirudh Ravichander", "tag": "Tamil & Mass", "language": "Tamil", "query": "Anirudh Ravichander"},
+    {"name": "Zubeen Garg", "tag": "Assamese & Bihu", "language": "Assamese", "query": "Zubeen Garg"},
+    {"name": "Kishore Kumar", "tag": "Old Is Gold", "language": "Hindi", "query": "Kishore Kumar"},
+    {"name": "Anuv Jain", "tag": "Indian Indie", "language": "Hindi", "query": "Anuv Jain"},
+]
+
+RISING_INDIAN_ARTISTS = [
+    {"name": "Shankuraj Konwar", "tag": "Assamese Indie", "language": "Assamese", "query": "Shankuraj Konwar"},
+    {"name": "Sanju Rathod", "tag": "Marathi Viral", "language": "Marathi", "query": "Sanju Rathod"},
+    {"name": "Hanumankind", "tag": "Indian Hip-Hop", "language": "English", "query": "Hanumankind"},
+    {"name": "Sushin Shyam", "tag": "Malayalam Alt", "language": "Malayalam", "query": "Sushin Shyam"},
+    {"name": "Aditya Gadhvi", "tag": "Gujarati Folk", "language": "Gujarati", "query": "Aditya Gadhvi"},
+    {"name": "Taba Chake", "tag": "Arunachal Indie", "language": "Hindi", "query": "Taba Chake"},
+]
+
+
+def _safe_user(u: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in u.items() if k != "password_hash"}
+
+
+def _infer_time_of_day() -> str:
+    h = datetime.now().hour
+    if 5 <= h < 12:
+        return "morning"
+    if 12 <= h < 17:
+        return "afternoon"
+    if 17 <= h < 22:
+        return "evening"
+    return "late_night"
+
+
+async def _hydrate_tracks(
+    store: DatabaseStore, tracks: list[dict[str, Any]], user_id: str | None = None
+) -> list[dict[str, Any]]:
+    if not tracks:
+        return []
+    tids = [t["id"] for t in tracks]
+    like_counts = await store.get_track_like_counts(tids)
+    liked_set = set(await store.get_liked_track_ids(user_id)) if user_id else set()
+    return [
+        {
+            **t,
+            "liked_by_me": t["id"] in liked_set,
+            "likes_count": like_counts.get(t["id"], 0),
+        }
+        for t in tracks
+    ]
+
+
+@router.get("/health")
+async def health(
+    store: DatabaseStore = Depends(get_store),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    tracks = await store.list_tracks(limit=500)
+    full_count = len([t for t in tracks if not t.get("is_preview")])
+    sources = ["Audius Open Audio (Full Songs)", "Internet Archive Open Music (Full Songs)", "Apple iTunes India Top Songs RSS"]
+    if settings.youtube_api_key:
+        sources.append("YouTube Data API v3 (Official India Chart & Embed)")
+    if settings.jamendo_client_id:
+        sources.append("Jamendo Creative Commons (Full Songs)")
+    return {
+        "status": "ok",
+        "brand": "AFTERHOURS",
+        "primary_market": "India",
+        "storage_backend": store.backend_name,
+        "music_sources": sources,
+        "youtube_live_enabled": bool(settings.youtube_api_key),
+        "cached_tracks": len(tracks),
+        "full_song_tracks": full_count,
+    }
+
+
+# ---------------- AUTH & INTERESTS ----------------
+
+
+@router.post("/auth/signup", response_model=AuthResponse)
+async def signup(
+    body: SignupRequest,
+    store: DatabaseStore = Depends(get_store),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    if await store.get_user_by_login(body.email):
+        raise HTTPException(status_code=400, detail="Email is already registered")
+    if await store.get_user_by_login(body.username):
+        raise HTTPException(status_code=400, detail="Username is already taken")
+
+    palette = ["#ff6b35", "#ff3b6b", "#8b5cf6", "#06b6d4", "#f59e0b"]
+    user = await store.create_user(
+        {
+            "id": str(uuid.uuid4()),
+            "email": body.email.strip().lower(),
+            "username": body.username.strip().lower(),
+            "display_name": body.display_name.strip(),
+            "password_hash": hash_password(body.password),
+            "avatar_color": random.choice(palette),
+            "home_region": "Pan-India",
+            "onboarding_completed": False,
+            "is_demo": False,
+        }
+    )
+    privacy = await store.get_privacy(user["id"])
+    token = create_access_token({"sub": user["id"], "username": user["username"]}, settings.afterhours_jwt_secret)
+    return {"access_token": token, "token_type": "bearer", "user": _safe_user(user), "privacy": privacy}
+
+
+@router.post("/auth/login", response_model=AuthResponse)
+async def login(
+    body: LoginRequest,
+    store: DatabaseStore = Depends(get_store),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    user = await store.get_user_by_login(body.email_or_username)
+    if not user or not user.get("password_hash") or not verify_password(body.password, user["password_hash"]):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    privacy = await store.get_privacy(user["id"])
+    token = create_access_token({"sub": user["id"], "username": user["username"]}, settings.afterhours_jwt_secret)
+    return {"access_token": token, "token_type": "bearer", "user": _safe_user(user), "privacy": privacy}
+
+
+@router.post("/auth/demo", response_model=AuthResponse)
+async def demo_login(
+    store: DatabaseStore = Depends(get_store),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    user = await store.get_user_by_login("aarav_indie") or await store.get_user_by_login("maya_lin")
+    if not user:
+        users = await store.list_users()
+        if not users:
+            raise HTTPException(status_code=404, detail="No demo user seeded")
+        user = users[0]
+    privacy = await store.get_privacy(user["id"])
+    token = create_access_token({"sub": user["id"], "username": user["username"]}, settings.afterhours_jwt_secret)
+    return {"access_token": token, "token_type": "bearer", "user": _safe_user(user), "privacy": privacy}
+
+
+@router.get("/auth/me")
+async def get_me(
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    return {"user": _safe_user(user), "privacy": await store.get_privacy(user["id"])}
+
+
+@router.put("/me/preferences")
+async def update_preferences(
+    body: PreferencesUpdate,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    updated = await store.update_user_preferences(user["id"], body.model_dump(exclude_none=True))
+    if not updated:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"user": _safe_user(updated)}
+
+
+@router.get("/me/privacy")
+async def get_privacy(
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    return await store.get_privacy(user["id"])
+
+
+@router.put("/me/privacy")
+async def update_privacy(
+    body: PrivacySettingsUpdate,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    return await store.update_privacy(user["id"], body.model_dump(exclude_none=True))
+
+
+@router.delete("/me/history")
+async def clear_history(
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    return {"cleared": await store.clear_listening_history(user["id"])}
+
+
+# ---------------- SCROLL DISCOVERY FEED ----------------
+
+
+@router.get("/music/feed")
+async def get_scroll_feed(
+    mode: str = Query(default="for_you", pattern="^(for_you|trending|full_songs)$"),
+    limit: int = Query(default=30, ge=1, le=60),
+    user: dict[str, Any] | None = Depends(get_optional_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    tracks = await store.list_tracks(limit=250)
+    if mode == "full_songs":
+        tracks = [t for t in tracks if not t.get("is_preview")]
+
+    if not user or mode == "trending":
+        # Prioritize Indian tracks + full songs interleaved cleanly for Scroll Discovery
+        indian = [t for t in tracks if t.get("is_indian", True)]
+        full_in = [t for t in indian if not t.get("is_preview")]
+        prev_in = [t for t in indian if t.get("is_preview")]
+        blended: list[dict[str, Any]] = []
+        i, j = 0, 0
+        while len(blended) < limit and (i < len(full_in) or j < len(prev_in)):
+            if i < len(full_in):
+                blended.append(full_in[i])
+                i += 1
+            if j < len(prev_in) and len(blended) < limit:
+                blended.append(prev_in[j])
+                j += 1
+        return {"tracks": await _hydrate_tracks(store, blended or tracks[:limit], user["id"] if user else None)}
+
+    interactions = await store.list_interactions(user["id"], limit=200)
+    liked_ids = await store.get_liked_track_ids(user["id"])
+    playlists = await store.list_playlists(owner_id=user["id"], include_public=True)
+    track_map = {t["id"]: t for t in tracks}
+    vectors = compute_taste_vectors(user, interactions, liked_ids, playlists, track_map)
+    liked_set = set(liked_ids)
+
+    ranked = []
+    for t in tracks:
+        sc, reason = score_track_for_user(t, vectors, liked_set, prioritize_india=True)
+        if not t.get("is_preview"):
+            sc += 4.5  # Boost authorized full-song tracks in Scroll Discovery
+        ranked.append((sc + random.uniform(0, 1.5), reason, t))
+    ranked.sort(key=lambda x: x[0], reverse=True)
+
+    selected = [{**t, "recommendation_reason": reason} for _, reason, t in ranked[:limit]]
+    return {"tracks": await _hydrate_tracks(store, selected, user["id"])}
+
+
+# ---------------- INDIA MUSIC HUB (12 DEDICATED CATEGORIES) ----------------
+
+
+@router.get("/music/hub")
+async def get_india_hub(
+    category: str = Query(default="trending"),
+    singer: str | None = None,
+    user: dict[str, Any] | None = Depends(get_optional_user),
+    store: DatabaseStore = Depends(get_store),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    cat = category.lower()
+    tracks: list[dict[str, Any]] = []
+    meta: dict[str, Any] = {"category": cat, "singers": TOP_INDIAN_SINGERS, "rising_artists": RISING_INDIAN_ARTISTS}
+
+    if singer:
+        fresh_aud = await catalog.fetch_audius_search(singer, limit=8, force_indian=True)
+        fresh_it = await catalog.fetch_itunes_search(singer, country="in", limit=10, is_indian_hint=True)
+        combined = [*fresh_aud, *fresh_it]
+        if combined:
+            await store.upsert_tracks(combined)
+        tracks = combined or await store.list_tracks(search=singer, limit=20)
+        return {**meta, "tracks": await _hydrate_tracks(store, tracks, user["id"] if user else None)}
+
+    if cat == "trending":
+        tracks = await store.list_tracks(is_indian=True, limit=35)
+    elif cat == "youtube":
+        yt_tracks, status_flag = await catalog.fetch_youtube_india_trending(limit=15)
+        if yt_tracks:
+            await store.upsert_tracks(yt_tracks)
+            tracks = yt_tracks
+            meta["source_label"] = "YouTube Data API v3 — India Music Most Popular (Live)"
+            meta["disclaimer"] = "Live official YouTube India Music chart with full embedded official playback + iTunes highlights."
+        else:
+            tracks = await store.list_tracks(is_indian=True, limit=24)
+            meta["source_label"] = "Official Apple India Top Songs + Open Audio (Add YOUTUBE_API_KEY for live YouTube chart)"
+            meta["disclaimer"] = "YOUTUBE_API_KEY is not configured, so live YouTube India rankings are not invented. Showing verified India Top Charts & full open-audio streams."
+    elif cat == "bollywood":
+        tracks = await store.list_tracks(genre="Bollywood", is_indian=True, limit=30)
+        if len(tracks) < 10:
+            fresh = [
+                *(await catalog.fetch_audius_search("bollywood", limit=8, force_indian=True)),
+                *(await catalog.fetch_itunes_search("Arijit Singh Bollywood", country="in", limit=10, language_hint="Hindi", is_indian_hint=True)),
+            ]
+            if fresh:
+                await store.upsert_tracks(fresh)
+                tracks = await store.list_tracks(genre="Bollywood", is_indian=True, limit=30)
+    elif cat == "punjabi":
+        tracks = await store.list_tracks(language="Punjabi", is_indian=True, limit=30)
+        if len(tracks) < 10:
+            fresh = [
+                *(await catalog.fetch_audius_search("punjabi", limit=8, force_indian=True)),
+                *(await catalog.fetch_itunes_search("Diljit Dosanjh", country="in", limit=10, language_hint="Punjabi", is_indian_hint=True)),
+            ]
+            if fresh:
+                await store.upsert_tracks(fresh)
+                tracks = await store.list_tracks(language="Punjabi", is_indian=True, limit=30)
+    elif cat == "indie":
+        tracks = await store.list_tracks(genre="Indian Indie", is_indian=True, limit=30)
+        if len(tracks) < 10:
+            fresh = [
+                *(await catalog.fetch_audius_search("indian indie", limit=10, force_indian=True)),
+                *(await catalog.fetch_itunes_search("Prateek Kuhad", country="in", limit=8, language_hint="Hindi", is_indian_hint=True)),
+            ]
+            if fresh:
+                await store.upsert_tracks(fresh)
+                tracks = await store.list_tracks(genre="Indian Indie", is_indian=True, limit=30)
+    elif cat == "old_is_gold":
+        all_cl = await store.list_tracks(is_indian=True, is_classic=True, limit=50)
+        tracks = [t for t in all_cl if int(t.get("release_year", 2000)) < 1990]
+        if len(tracks) < 8:
+            fresh = [
+                *(await catalog.fetch_archive_tracks("hindustani OR sitar OR ghazal OR kishore", is_classic=True, limit=6)),
+                *(await catalog.fetch_itunes_search("Lata Mangeshkar Kishore Kumar", country="in", limit=8, language_hint="Hindi", is_indian_hint=True)),
+            ]
+            if fresh:
+                await store.upsert_tracks(fresh)
+                tracks = [t for t in await store.list_tracks(is_indian=True, is_classic=True, limit=50) if int(t.get("release_year", 2000)) < 1990] or fresh
+    elif cat == "classics_90s_2000s":
+        all_cl = await store.list_tracks(is_indian=True, is_classic=True, limit=50)
+        tracks = [t for t in all_cl if 1990 <= int(t.get("release_year", 1995)) < 2010]
+        if len(tracks) < 8:
+            fresh = [
+                *(await catalog.fetch_itunes_search("Kumar Sanu Alka Yagnik", country="in", limit=8, language_hint="Hindi", is_indian_hint=True)),
+                *(await catalog.fetch_itunes_search("KK Mohit Chauhan", country="in", limit=8, language_hint="Hindi", is_indian_hint=True)),
+            ]
+            if fresh:
+                await store.upsert_tracks(fresh)
+                tracks = [t for t in await store.list_tracks(is_indian=True, is_classic=True, limit=50) if 1990 <= int(t.get("release_year", 1995)) < 2010] or fresh
+    elif cat == "new_releases":
+        tracks = await store.list_tracks(category_tag="new_release", is_indian=True, limit=30)
+    elif cat == "rising_artists":
+        tracks = await store.list_tracks(category_tag="emerging_indie", is_indian=True, limit=30)
+    elif cat == "top_singers":
+        tracks = await store.list_tracks(is_indian=True, limit=24)
+    elif cat == "regional":
+        tracks = await store.list_tracks(category_tag="regional_india", is_indian=True, limit=35)
+    else:
+        tracks = await store.list_tracks(is_indian=True, limit=30)
+
+    # Sort full-song streams cleanly alongside top ranked Indian tracks
+    tracks.sort(key=lambda t: (not t.get("is_preview", False), t.get("trending_score", 0)), reverse=True)
+    return {**meta, "tracks": await _hydrate_tracks(store, tracks[:30], user["id"] if user else None)}
+
+
+# ---------------- INSTAGRAM REELS TRENDS (HONEST PROVENANCE) ----------------
+
+
+@router.get("/music/reels")
+async def get_reels_trends(
+    tier: str = Query(default="trending", pattern="^(trending|rising|recently_viral)$"),
+    refresh: bool = False,
+    user: dict[str, Any] | None = Depends(get_optional_user),
+    store: DatabaseStore = Depends(get_store),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    if refresh:
+        live_in = await catalog.fetch_india_live_top_chart(limit=35)
+        if live_in:
+            await store.upsert_tracks(live_in)
+
+    tag_map = {
+        "trending": "reels_trending",
+        "rising": "reels_rising",
+        "recently_viral": "reels_viral",
+    }
+    tracks = await store.list_tracks(category_tag=tag_map[tier], is_indian=True, limit=25)
+    if len(tracks) < 6:
+        if tier == "rising":
+            fresh = await catalog.fetch_itunes_search("Sanju Rathod Anuv Jain Hanumankind", country="in", limit=10, is_indian_hint=True, category_tags=["reels_rising"])
+        elif tier == "recently_viral":
+            fresh = await catalog.fetch_itunes_search("Illuminati Katchi Sera Gulabi Sadi", country="in", limit=10, is_indian_hint=True, category_tags=["reels_viral"])
+        else:
+            fresh = await catalog.fetch_india_live_top_chart(limit=15)
+        if fresh:
+            await store.upsert_tracks(fresh)
+            tracks = await store.list_tracks(category_tag=tag_map[tier], is_indian=True, limit=25)
+        if not tracks:
+            tracks = await store.list_tracks(is_indian=True, limit=15)
+
+    hydrated = await _hydrate_tracks(store, tracks, user["id"] if user else None)
+    for t in hydrated:
+        t["popularity_score"] = round(min(99, max(65, t.get("trending_score", 75))), 1)
+
+    return {
+        "tier": tier,
+        "source_label": "Apple India Top Songs RSS & Verified Indian Viral Crossover (iTunes India + Audius)",
+        "disclaimer": "Instagram does not offer an open unauthenticated Reels music API, and AFTERHOURS never scrapes Instagram or invents rankings. Popularity reflects verified India Top Songs chart momentum and curated viral-crossover catalog data.",
+        "tracks": hydrated,
+    }
+
+
+# ---------------- ALL 28 INDIAN STATES MUSIC ----------------
+
+
+@router.get("/music/states")
+async def list_indian_states() -> dict[str, Any]:
+    return {"count": len(INDIAN_STATES), "states": INDIAN_STATES}
+
+
+@router.get("/music/states/{slug}")
+async def get_state_music(
+    slug: str,
+    refresh: bool = False,
+    user: dict[str, Any] | None = Depends(get_optional_user),
+    store: DatabaseStore = Depends(get_store),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    state = STATE_BY_SLUG.get(slug.lower())
+    if not state:
+        raise HTTPException(status_code=404, detail="Indian state not found")
+
+    all_tracks = await store.list_tracks(is_indian=True, limit=300)
+    state_tracks = [
+        t
+        for t in all_tracks
+        if t.get("state", "").lower() == state["name"].lower()
+        or t.get("language") in state["languages"]
+    ]
+
+    if refresh or len(state_tracks) < 5:
+        aud = await catalog.fetch_audius_search(
+            state["query"], limit=6, force_indian=True, state_hint=state["name"], category_tags=["regional_india", "full_song"]
+        )
+        it = await catalog.fetch_itunes_search(
+            state["query"],
+            country="in",
+            limit=8,
+            language_hint=state["languages"][0],
+            state_hint=state["name"],
+            is_indian_hint=True,
+            category_tags=["regional_india"],
+        )
+        fetched = [*aud, *it]
+        if fetched:
+            await store.upsert_tracks(fetched)
+            all_tracks = await store.list_tracks(is_indian=True, limit=300)
+            state_tracks = [
+                t
+                for t in all_tracks
+                if t.get("state", "").lower() == state["name"].lower()
+                or t.get("language") in state["languages"]
+            ]
+
+    state_tracks.sort(key=lambda t: (t.get("state", "") == state["name"], not t.get("is_preview", False), t.get("trending_score", 0)), reverse=True)
+    return {
+        "state": state,
+        "tracks": await _hydrate_tracks(store, state_tracks[:24], user["id"] if user else None),
+    }
+
+
+# ---------------- SEARCH, LIKE, SAVE ----------------
+
+
+@router.get("/music/search")
+async def search_music(
+    q: str = Query(min_length=1, max_length=100),
+    user: dict[str, Any] | None = Depends(get_optional_user),
+    store: DatabaseStore = Depends(get_store),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    live_tracks = await catalog.search_all_sources(q)
+    if live_tracks:
+        await store.upsert_tracks(live_tracks)
+    local_matches = await store.list_tracks(search=q, limit=30)
+    by_id = {t["id"]: t for t in local_matches}
+    for t in live_tracks:
+        by_id.setdefault(t["id"], t)
+    combined = sorted(
+        by_id.values(),
+        key=lambda x: (not x.get("is_preview", False), bool(x.get("is_indian", True)), x.get("trending_score", 0)),
+        reverse=True,
+    )[:30]
+    return {"tracks": await _hydrate_tracks(store, combined, user["id"] if user else None)}
+
+
+@router.post("/interactions")
+async def record_interaction(
+    body: InteractionCreate,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    privacy = await store.get_privacy(user["id"])
+    if not privacy.get("save_listening_history", True) or privacy.get("private_session", False):
+        return {
+            "recorded": False,
+            "reason": "private_session" if privacy.get("private_session") else "history_paused",
+        }
+    track = await store.get_track(body.track_id)
+    if not track:
+        raise HTTPException(status_code=404, detail="Track not found")
+    ev = await store.add_interaction(
+        {
+            "user_id": user["id"],
+            "track_id": body.track_id,
+            "event_type": body.event_type,
+            "listen_seconds": body.listen_seconds,
+            "completion_ratio": body.completion_ratio,
+            "time_of_day": body.time_of_day or _infer_time_of_day(),
+            "context_mode": body.context_mode,
+        }
+    )
+    return {"recorded": True, "interaction": ev}
+
+
+@router.post("/tracks/{track_id}/like")
+async def like_track(
+    track_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    if not await store.get_track(track_id):
+        raise HTTPException(status_code=404, detail="Track not found")
+    await store.like_track(user["id"], track_id)
+    privacy = await store.get_privacy(user["id"])
+    if privacy.get("save_listening_history", True) and not privacy.get("private_session", False):
+        await store.add_interaction(
+            {
+                "user_id": user["id"],
+                "track_id": track_id,
+                "event_type": "like",
+                "listen_seconds": 0,
+                "completion_ratio": 1.0,
+                "time_of_day": _infer_time_of_day(),
+                "context_mode": "scroll",
+            }
+        )
+    counts = await store.get_track_like_counts([track_id])
+    return {"liked": True, "likes_count": counts.get(track_id, 1)}
+
+
+@router.delete("/tracks/{track_id}/like")
+async def unlike_track(
+    track_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    await store.unlike_track(user["id"], track_id)
+    counts = await store.get_track_like_counts([track_id])
+    return {"liked": False, "likes_count": counts.get(track_id, 0)}
+
+
+@router.get("/me/saved")
+async def get_saved_tracks(
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    playlists = await store.list_playlists(owner_id=user["id"], include_public=False)
+    saved_pl = next((p for p in playlists if p["title"] == "Saved Songs"), None)
+    tracks = saved_pl["tracks"] if saved_pl else []
+    return {"tracks": await _hydrate_tracks(store, tracks, user["id"])}
+
+
+@router.post("/tracks/{track_id}/save")
+async def save_track(
+    track_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    if not await store.get_track(track_id):
+        raise HTTPException(status_code=404, detail="Track not found")
+    playlists = await store.list_playlists(owner_id=user["id"], include_public=False)
+    saved_pl = next((p for p in playlists if p["title"] == "Saved Songs"), None)
+    if not saved_pl:
+        saved_pl = await store.create_playlist(
+            {
+                "owner_id": user["id"],
+                "title": "Saved Songs",
+                "description": "Your saved tracks on AFTERHOURS",
+                "mood": "Chill",
+                "is_public": False,
+                "is_mood_curated": False,
+            },
+            initial_track_ids=[track_id],
+        )
+    else:
+        await store.add_track_to_playlist(saved_pl["id"], track_id, added_by=user["id"])
+
+    privacy = await store.get_privacy(user["id"])
+    if privacy.get("save_listening_history", True) and not privacy.get("private_session", False):
+        await store.add_interaction(
+            {
+                "user_id": user["id"],
+                "track_id": track_id,
+                "event_type": "save_playlist",
+                "time_of_day": _infer_time_of_day(),
+                "context_mode": "scroll",
+            }
+        )
+    return {"saved": True}
+
+
+# ---------------- MY MUSIC DNA & SIMILAR LISTENERS ----------------
+
+
+@router.get("/taste/profile")
+async def get_my_taste_profile(
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    res = await refresh_taste_profile_if_needed(store, user["id"], force=False)
+    return res["profile"]
+
+
+@router.post("/taste/refresh")
+async def refresh_my_taste_profile(
+    force: bool = False,
+    include_feed: bool = True,
+    feed_mode: str = Query(default="for_you", pattern="^(for_you|trending|full_songs)$"),
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    res = await refresh_taste_profile_if_needed(store, user["id"], force=force)
+    feed_tracks: list[dict[str, Any]] | None = None
+    if include_feed and (res["refreshed"] or feed_mode == "for_you"):
+        feed_res = await get_scroll_feed(mode=feed_mode, limit=30, user=user, store=store)
+        feed_tracks = feed_res["tracks"]
+    return {
+        "refreshed": res["refreshed"],
+        "status": res["status"],
+        "last_analyzed_at": res["last_analyzed_at"],
+        "signal_fingerprint": res["signal_fingerprint"],
+        "profile": res["profile"],
+        "feed_tracks": feed_tracks,
+    }
+
+
+@router.get("/taste/matches")
+async def get_taste_matches(
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    return {"matches": await compute_tastematches(store, user["id"])}
+
+
+@router.post("/users/{target_user_id}/follow")
+async def follow_user(
+    target_user_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    await store.follow_user(user["id"], target_user_id)
+    return {"following": True}
+
+
+@router.delete("/users/{target_user_id}/follow")
+async def unfollow_user(
+    target_user_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+    store: DatabaseStore = Depends(get_store),
+) -> dict[str, Any]:
+    await store.unfollow_user(user["id"], target_user_id)
+    return {"following": False}
