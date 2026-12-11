@@ -233,3 +233,81 @@ def test_supabase_missing_tables_graceful_fallback(tmp_path, monkeypatch):
         assert body["storage_backend"] == "sqlite_local"
         assert body["storage_warning"]
     get_settings.cache_clear()
+
+
+def test_discover_bollywood_top_trending_and_catalog_refresh(client: TestClient, monkeypatch):
+    # Health endpoint reports last_catalog_sync_at field
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert "last_catalog_sync_at" in health.json()
+
+    # Discover All returns bollywood_top and trending sections
+    disc = client.get("/api/music/discover")
+    assert disc.status_code == 200
+    data = disc.json()
+    assert len(data["bollywood_top"]) > 0
+    assert len(data["trending"]) > 0
+    assert "classics" in data
+    assert "indie" in data
+    assert "punjabi" in data
+    assert "regional" in data
+
+    # Discover single section works
+    bolly = client.get("/api/music/discover?section=bollywood_top")
+    assert bolly.status_code == 200
+    bolly_data = bolly.json()
+    assert bolly_data["section"] == "bollywood_top"
+    assert len(bolly_data["tracks"]) > 0
+
+    # Refresh catalog upserts updated tracks and refreshes sync timestamp
+    from app.services.music_catalog import MusicCatalogService
+
+    sample_track = {
+        "id": "itunes-999000111",
+        "external_source": "itunes",
+        "external_id": "999000111",
+        "title": "Midnight Bollywood Test Song",
+        "artist": "Arijit Singh",
+        "album": "AFTERHOURS Live",
+        "genre": "Bollywood",
+        "mood": "Romantic",
+        "language": "Hindi",
+        "region": "Pan-India",
+        "state": "Maharashtra",
+        "is_indian": True,
+        "chart_rank": 1,
+        "chart_source": "bollywood_top_played",
+        "category_tags": ["bollywood", "top_played", "trending"],
+        "decade": "2020s",
+        "release_year": 2025,
+        "duration_sec": 210,
+        "highlight_start_sec": 0,
+        "stream_url": "https://example.com/preview.m4a",
+        "full_song_url": None,
+        "youtube_video_id": None,
+        "is_preview": True,
+        "artwork_url": "https://example.com/art.jpg",
+        "license_note": "iTunes preview",
+        "attribution_url": "https://music.apple.com/",
+        "tags": ["bollywood", "top-played"],
+        "lyrics_moments": [],
+        "trending_score": 99.9,
+        "is_classic": False,
+        "popularity_score": 99.9,
+        "synced_lyrics": [],
+        "lyrics_licensed": False,
+    }
+
+    async def fake_refresh(self):
+        return [sample_track]
+
+    monkeypatch.setattr(MusicCatalogService, "refresh_all_songs", fake_refresh)
+    ref = client.post("/api/music/refresh-catalog")
+    assert ref.status_code == 200
+    ref_body = ref.json()
+    assert ref_body["updated_count"] == 1
+    assert ref_body["last_catalog_sync_at"]
+
+    disc_after = client.get("/api/music/discover?section=bollywood_top")
+    assert disc_after.status_code == 200
+    assert any(t["id"] == "itunes-999000111" for t in disc_after.json()["tracks"])

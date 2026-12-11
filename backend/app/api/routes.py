@@ -1,6 +1,9 @@
 import random
 import uuid
+import asyncio
 from datetime import datetime, timezone
+import random
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -107,6 +110,7 @@ async def health(
         "youtube_live_enabled": bool(settings.youtube_api_key),
         "cached_tracks": len(tracks),
         "full_song_tracks": full_count,
+        "last_catalog_sync_at": getattr(request.app.state, "last_catalog_sync_at", None),
     }
 
 
@@ -265,6 +269,77 @@ async def reset_feed_cooldown(
 
 
 # ---------------- INDIA MUSIC HUB (12 DEDICATED CATEGORIES) ----------------
+
+
+@router.get("/music/discover")
+async def get_simple_discover(
+    request: Request,
+    section: str = Query(default="all", pattern="^(all|bollywood_top|trending|classics|indie|punjabi|regional)$"),
+    refresh: bool = False,
+    user: dict[str, Any] | None = Depends(get_optional_user),
+    store: DatabaseStore = Depends(get_store),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    if refresh:
+        fresh = await catalog.refresh_all_songs()
+        if fresh:
+            await store.upsert_tracks(fresh)
+            request.app.state.last_catalog_sync_at = datetime.now(timezone.utc).isoformat()
+
+    uid = user["id"] if user else None
+    bollywood = await store.list_tracks(genre="Bollywood", limit=24)
+    if len(bollywood) < 8:
+        fetched_bw = await catalog.fetch_bollywood_top_played(limit=20)
+        if fetched_bw:
+            await store.upsert_tracks(fetched_bw)
+            bollywood = await store.list_tracks(genre="Bollywood", limit=24)
+
+    trending = await store.list_tracks(is_classic=False, limit=30)
+    trending.sort(key=lambda t: (t.get("chart_rank") is None, t.get("chart_rank") or 999, -t.get("trending_score", 0)))
+
+    classics = await store.list_tracks(is_classic=True, limit=24)
+    indie = await store.list_tracks(genre="Indian Indie", limit=20)
+    punjabi = await store.list_tracks(language="Punjabi", limit=20)
+    regional = await store.list_tracks(category_tag="regional_india", limit=24)
+
+    section_map = {
+        "bollywood_top": bollywood,
+        "trending": trending,
+        "classics": classics,
+        "indie": indie,
+        "punjabi": punjabi,
+        "regional": regional,
+    }
+    if section != "all":
+        return {
+            "section": section,
+            "tracks": await _hydrate_tracks(store, section_map[section], uid),
+            "last_catalog_sync_at": getattr(request.app.state, "last_catalog_sync_at", None),
+        }
+
+    return {
+        "bollywood_top": await _hydrate_tracks(store, bollywood[:16], uid),
+        "trending": await _hydrate_tracks(store, trending[:16], uid),
+        "classics": await _hydrate_tracks(store, classics[:12], uid),
+        "indie": await _hydrate_tracks(store, indie[:12], uid),
+        "punjabi": await _hydrate_tracks(store, punjabi[:12], uid),
+        "regional": await _hydrate_tracks(store, regional[:12], uid),
+        "last_catalog_sync_at": getattr(request.app.state, "last_catalog_sync_at", None),
+    }
+
+
+@router.post("/music/refresh-catalog")
+async def trigger_catalog_refresh(
+    request: Request,
+    store: DatabaseStore = Depends(get_store),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    fresh = await catalog.refresh_all_songs()
+    if fresh:
+        await store.upsert_tracks(fresh)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    request.app.state.last_catalog_sync_at = now_iso
+    return {"updated_count": len(fresh), "last_catalog_sync_at": now_iso}
 
 
 @router.get("/music/hub")

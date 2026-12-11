@@ -201,7 +201,7 @@ export const ScrollDiscoveryView: React.FC<{
         <div className="pointer-events-auto flex rounded-full border border-white/15 bg-black/55 p-1 text-xs font-semibold backdrop-blur-xl">
           {[
             { id: "for_you", label: "For You" },
-            { id: "trending", label: "Trending India" },
+            { id: "trending", label: "Trending" },
             { id: "full_songs", label: "Full Songs" },
           ].map((m) => (
             <button
@@ -510,7 +510,7 @@ export const ScrollDiscoveryView: React.FC<{
             <h3 className="font-display text-2xl font-extrabold text-white">You’ve Heard All Unseen Tracks</h3>
             <p className="max-w-md text-sm text-slate-300">
               AFTERHOURS protects your feed from repeating songs during their cooldown window. Reset your feed cooldown
-              to revisit tracks fresh, or explore Indian regional hubs!
+              to revisit tracks fresh, or open Discover!
             </p>
             <div className="flex flex-wrap justify-center gap-3 pt-2">
               <button
@@ -523,7 +523,7 @@ export const ScrollDiscoveryView: React.FC<{
                 onClick={onOpenHub}
                 className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/20 transition"
               >
-                <Compass className="h-4 w-4" /> Explore India Hub
+                <Compass className="h-4 w-4" /> Open Discover
               </button>
             </div>
           </section>

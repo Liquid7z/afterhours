@@ -161,3 +161,19 @@ export interface TasteMatch {
   bridge_tracks: Track[];
   is_following: boolean;
 }
+
+export interface DiscoverResponse {
+  bollywood_top: Track[];
+  trending: Track[];
+  classics: Track[];
+  indie: Track[];
+  punjabi: Track[];
+  regional: Track[];
+  last_catalog_sync_at?: string | null;
+}
+
+export interface DiscoverSectionResponse {
+  section: string;
+  tracks: Track[];
+  last_catalog_sync_at?: string | null;
+}

@@ -1,5 +1,7 @@
 import type {
   AuthResponse,
+  DiscoverResponse,
+  DiscoverSectionResponse,
   FeedPageResponse,
   IndianStateInfo,
   PrivacySettings,
@@ -86,6 +88,16 @@ export const api = {
   },
 
   resetFeedCooldown: () => request<{ cleared: number }>("/api/music/feed/reset-cooldown", { method: "POST" }),
+
+  discover: (section: string = "all", refresh = false) =>
+    request<DiscoverResponse | DiscoverSectionResponse>(
+      `/api/music/discover?section=${encodeURIComponent(section)}&refresh=${refresh}`,
+    ),
+
+  refreshCatalog: () =>
+    request<{ updated_count: number; last_catalog_sync_at: string }>("/api/music/refresh-catalog", {
+      method: "POST",
+    }),
 
   getHub: (category: string, singer?: string) => {
     const q = new URLSearchParams({ category });

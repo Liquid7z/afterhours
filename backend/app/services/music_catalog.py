@@ -850,6 +850,70 @@ class MusicCatalogService:
             logger.warning("Musixmatch synced lyrics fetch failed: %s", exc)
             return False, []
 
+    async def fetch_bollywood_top_played(self, limit: int = 24) -> list[dict[str, Any]]:
+        """Fetch top played Bollywood songs across Arijit Singh, Pritam, Shreya Ghoshal, AR Rahman, and current chart hits."""
+        queries = [
+            ("Bollywood Top Hits", "bollywood_top"),
+            ("Arijit Singh", "bollywood_top"),
+            ("Pritam Bollywood", "bollywood_top"),
+            ("Shreya Ghoshal Bollywood", "bollywood_top"),
+        ]
+        results = await asyncio.gather(
+            *(
+                self.fetch_itunes_search(
+                    q,
+                    country="in",
+                    limit=8,
+                    language_hint="Hindi",
+                    is_indian_hint=True,
+                    category_tags=[tag, "trending_india"],
+                )
+                for q, tag in queries
+            ),
+            self.fetch_audius_search("bollywood", limit=8, force_indian=True, category_tags=["bollywood_top", "full_song"]),
+            return_exceptions=True,
+        )
+        deduped: dict[str, dict[str, Any]] = {}
+        for batch in results:
+            if isinstance(batch, Exception):
+                continue
+            for idx, t in enumerate(batch):
+                t["genre"] = "Bollywood" if "hindi" in t.get("language", "").lower() or "bollywood" in t.get("title", "").lower() else t["genre"]
+                t["trending_score"] = max(float(t.get("trending_score", 70.0)), 96.0 - idx * 1.1)
+                deduped.setdefault(t["id"], t)
+        ranked = sorted(deduped.values(), key=lambda x: x.get("trending_score", 0), reverse=True)
+        return ranked[:limit]
+
+    async def refresh_all_songs(self) -> list[dict[str, Any]]:
+        """Periodic song updater fetching fresh Top Played Bollywood, live Trending charts, and Indie/Open-Audio tracks."""
+        yt_tracks, _ = await self.fetch_youtube_india_trending(limit=10)
+        batches = await asyncio.gather(
+            self.fetch_india_live_top_chart(limit=35),
+            self.fetch_bollywood_top_played(limit=24),
+            self.fetch_audius_trending(limit=12),
+            self.fetch_audius_search("indian indie", limit=8, force_indian=True, category_tags=["emerging_indie", "full_song"]),
+            self.fetch_itunes_search("Diljit Dosanjh", country="in", limit=6, language_hint="Punjabi", is_indian_hint=True, category_tags=["trending_india"]),
+            self.fetch_itunes_search("Anuv Jain", country="in", limit=6, language_hint="Hindi", is_indian_hint=True, category_tags=["emerging_indie"]),
+            return_exceptions=True,
+        )
+        deduped: dict[str, dict[str, Any]] = {}
+        for t in yt_tracks:
+            deduped[t["id"]] = t
+        for batch in batches:
+            if isinstance(batch, Exception):
+                continue
+            for t in batch:
+                existing = deduped.get(t["id"])
+                if existing:
+                    existing["category_tags"] = list(dict.fromkeys([*existing.get("category_tags", []), *t.get("category_tags", [])]))
+                    existing["trending_score"] = max(existing.get("trending_score", 0), t.get("trending_score", 0))
+                    if t.get("chart_rank") and not existing.get("chart_rank"):
+                        existing["chart_rank"] = t["chart_rank"]
+                        existing["chart_source"] = t["chart_source"]
+                else:
+                    deduped[t["id"]] = t
+        return list(deduped.values())
+
     async def fetch_fresh_discovery_batch(self, seed_idx: int = 0) -> list[dict[str, Any]]:
         """Expand catalog dynamically with diverse Indian regional, indie, classic, and international tracks."""
         waves = [

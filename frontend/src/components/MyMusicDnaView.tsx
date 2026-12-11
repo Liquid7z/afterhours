@@ -41,8 +41,8 @@ export const MyMusicDnaView: React.FC<{
         <Sparkles className="mx-auto h-10 w-10 text-orange-400" />
         <h2 className="font-display text-2xl font-bold">My Music DNA</h2>
         <p className="mx-auto max-w-md text-sm text-slate-400">
-          Sign in or try the instant India demo to build your personalized Music DNA across favourite singers, genres,
-          languages, Indian states, moods, and compatible listeners.
+          Sign in or try the instant demo to build your personalized Music DNA across favourite singers, genres,
+          languages, moods, and compatible listeners.
         </p>
         <button
           onClick={onRequireAuth}
@@ -148,10 +148,10 @@ export const MyMusicDnaView: React.FC<{
           </div>
         </div>
 
-        {/* India vs International */}
+        {/* Bollywood & Regional vs International */}
         <div className="max-w-md space-y-1">
           <div className="flex justify-between text-xs font-semibold">
-            <span className="text-orange-300">Indian Music: {profile.indian_affinity_pct}% 🇮🇳</span>
+            <span className="text-orange-300">Bollywood & Regional: {profile.indian_affinity_pct}%</span>
             <span className="text-cyan-300">International: {profile.international_affinity_pct}% 🌐</span>
           </div>
           <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/10">
@@ -166,7 +166,7 @@ export const MyMusicDnaView: React.FC<{
         {[
           { title: "Favourite Genres", items: profile.dominant_genres, bar: "bg-rose-500" },
           { title: "Preferred Languages", items: profile.favorite_languages, bar: "bg-orange-400" },
-          { title: "States & Regions", items: profile.regional_preferences, bar: "bg-cyan-400" },
+          { title: "Regional Styles", items: profile.regional_preferences, bar: "bg-cyan-400" },
           { title: "Dominant Moods", items: profile.dominant_moods, bar: "bg-violet-500" },
           { title: "Favourite Decades", items: profile.preferred_decades, bar: "bg-amber-400" },
           { title: "Favourite Singers", items: profile.favorite_artists.slice(0, 6), bar: "bg-emerald-400" },

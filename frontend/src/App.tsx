@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BarChart3, Compass, Disc3, LogIn, LogOut, MapPin, Radio, RefreshCw, WifiOff } from "lucide-react";
+import { BarChart3, Compass, Disc3, LogIn, LogOut, Radio, RefreshCw, WifiOff } from "lucide-react";
 import { api, setToken } from "./api/client";
 import { AuthModal, OnboardingPreferencesModal } from "./components/AuthOnboardingModal";
-import { IndiaHubView } from "./components/IndiaHubView";
-import { IndianStatesView } from "./components/IndianStatesView";
+import { DiscoverView } from "./components/DiscoverView";
 import { MyMusicDnaView } from "./components/MyMusicDnaView";
 import { PersistentPlayer } from "./components/PersistentPlayer";
 import { ScrollDiscoveryView } from "./components/ScrollDiscoveryView";
 import { AudioPlayerProvider, useAudioPlayer } from "./context/AudioPlayerContext";
 import type { PrivacySettings, TasteProfile, Track, UserProfile } from "./types/music";
 
-type NavPage = "scroll" | "hub" | "states" | "dna";
+type NavPage = "scroll" | "discover" | "dna";
 type TasteRefreshState = "idle" | "syncing" | "recomputed" | "unchanged" | "offline" | "error";
 
 const TASTE_CACHE_KEY = "afterhours_taste_cache";
@@ -260,10 +259,9 @@ const AfterhoursShell: React.FC<{
   };
 
   const navItems: Array<{ id: NavPage; label: string; icon: React.FC<{ className?: string }> }> = [
-    { id: "scroll", label: "Scroll", icon: Radio },
-    { id: "hub", label: "India Hub", icon: Compass },
-    { id: "states", label: "28 States", icon: MapPin },
-    { id: "dna", label: "My Music DNA", icon: BarChart3 },
+    { id: "scroll", label: "For You", icon: Radio },
+    { id: "discover", label: "Discover", icon: Compass },
+    { id: "dna", label: "My Taste", icon: BarChart3 },
   ];
 
   return (
@@ -335,7 +333,7 @@ const AfterhoursShell: React.FC<{
                 </div>
                 <div className="min-w-0">
                   <div className="truncate text-xs font-semibold text-white">{user.display_name}</div>
-                  <div className="truncate text-[10px] text-slate-400">{user.city || "India"}</div>
+                  <div className="truncate text-[10px] text-slate-400">{user.city || user.username}</div>
                 </div>
               </button>
               <button
@@ -365,7 +363,7 @@ const AfterhoursShell: React.FC<{
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-rose-500">
                 <Disc3 className="h-4 w-4 text-white" />
               </div>
-              <span className="font-display text-base font-extrabold tracking-tight">AFTERHOURS 🇮🇳</span>
+              <span className="font-display text-base font-extrabold tracking-tight">AFTERHOURS</span>
             </div>
             <div className="flex items-center gap-2">
               {refreshState === "syncing" && <RefreshCw className="h-3.5 w-3.5 animate-spin text-cyan-300" />}
@@ -413,7 +411,7 @@ const AfterhoursShell: React.FC<{
               }}
               onLoadMore={loadMoreFeed}
               onResetCooldown={handleResetCooldown}
-              onOpenHub={() => setPage("hub")}
+              onOpenHub={() => setPage("discover")}
               onLike={handleLike}
               onDislike={handleDislike}
               onSave={handleSave}
@@ -421,16 +419,9 @@ const AfterhoursShell: React.FC<{
             />
           )}
 
-          {page === "hub" && (
-            <IndiaHubView
-              onOpenStates={() => setPage("states")}
-              onLike={handleLike}
-              onSave={handleSave}
-              onShare={handleShare}
-            />
+          {page === "discover" && (
+            <DiscoverView onLike={handleLike} onSave={handleSave} onShare={handleShare} />
           )}
-
-          {page === "states" && <IndianStatesView onLike={handleLike} onSave={handleSave} onShare={handleShare} />}
 
           {page === "dna" && (
             <MyMusicDnaView

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     afterhours_db_path: str = "./data/afterhours.db"
     afterhours_cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     afterhours_feed_cooldown_hours: float = 12.0
+    afterhours_catalog_refresh_minutes: int = 60
 
     @property
     def use_supabase(self) -> bool:

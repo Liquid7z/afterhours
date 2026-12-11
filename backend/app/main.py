@@ -1,4 +1,6 @@
+import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import logging
 from pathlib import Path
 
@@ -31,6 +33,22 @@ def _find_frontend_dist() -> Path | None:
     return None
 
 
+async def _periodic_catalog_refresh(app: FastAPI, interval_minutes: int) -> None:
+    interval_sec = max(300, interval_minutes * 60)
+    while True:
+        await asyncio.sleep(interval_sec)
+        try:
+            fresh = await app.state.catalog.refresh_all_songs()
+            if fresh:
+                await app.state.store.upsert_tracks(fresh)
+                app.state.last_catalog_sync_at = datetime.now(timezone.utc).isoformat()
+                logger.info("Periodic catalog refresh updated %d tracks.", len(fresh))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Periodic catalog refresh failed: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -61,9 +79,18 @@ async def lifespan(app: FastAPI):
             raise
     app.state.store = store
     app.state.catalog = catalog
+    app.state.last_catalog_sync_at = datetime.now(timezone.utc).isoformat()
+    refresh_task = asyncio.create_task(
+        _periodic_catalog_refresh(app, settings.afterhours_catalog_refresh_minutes)
+    )
     try:
         yield
     finally:
+        refresh_task.cancel()
+        try:
+            await refresh_task
+        except asyncio.CancelledError:
+            pass
         await catalog.close()
         await store.close()
 

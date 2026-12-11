@@ -85,7 +85,7 @@ export const AuthModal: React.FC<{
           className="mb-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-500 via-rose-500 to-violet-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-rose-500/20 hover:brightness-110 transition disabled:opacity-60"
         >
           <Sparkles className="h-4 w-4" />
-          Instant Demo Sign-In (Aarav Sharma • India)
+          Instant Demo Sign-In (Aarav Sharma)
         </button>
 
         <div className="mb-4 flex rounded-xl bg-white/5 p-1 text-xs font-medium">
