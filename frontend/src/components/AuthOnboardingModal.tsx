@@ -56,12 +56,12 @@ export const AuthModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-      <div className="relative w-full max-w-md rounded-3xl border border-white/15 bg-[#10101b] p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
+      <div className="relative w-full max-w-md rounded-2xl border border-[#C8A253]/25 bg-[#12100E] p-6 shadow-2xl">
         {onClose && (
           <button
             onClick={onClose}
-            className="absolute right-4 top-4 rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white"
+            className="absolute right-4 top-4 rounded-full p-2 text-[#A89F91] hover:bg-[#F4EFE6]/10 hover:text-[#F4EFE6]"
             aria-label="Close"
           >
             <X className="h-5 w-5" />
@@ -69,12 +69,12 @@ export const AuthModal: React.FC<{
         )}
 
         <div className="flex items-center gap-3 mb-5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 via-fuchsia-500 to-violet-600 shadow-lg shadow-rose-500/25">
-            <Disc3 className="h-6 w-6 text-white" />
+          <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[#C8A253]/45 bg-[#191611]">
+            <Disc3 className="h-6 w-6 text-[#C8A253]" />
           </div>
           <div>
-            <h2 className="font-display text-xl font-bold text-white">Welcome to AFTERHOURS</h2>
-            <p className="text-xs text-slate-400">Social music discovery & live Taste Intelligence</p>
+            <h2 className="font-display text-2xl font-semibold text-[#F4EFE6]">Welcome to AFTERHOURS</h2>
+            <p className="text-xs text-[#A89F91]">Curated listening &amp; live Taste Intelligence</p>
           </div>
         </div>
 
@@ -82,30 +82,34 @@ export const AuthModal: React.FC<{
           type="button"
           onClick={handleDemo}
           disabled={loading}
-          className="mb-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-500 via-rose-500 to-violet-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-rose-500/20 hover:brightness-110 transition disabled:opacity-60"
+          className="mb-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#C8A253] px-4 py-3 text-sm font-bold text-[#0A0908] hover:bg-[#D8B568] transition disabled:opacity-60"
         >
           <Sparkles className="h-4 w-4" />
           Instant Demo Sign-In (Aarav Sharma)
         </button>
 
-        <div className="mb-4 flex rounded-xl bg-white/5 p-1 text-xs font-medium">
+        <div className="mb-4 flex rounded-xl border border-[#F4EFE6]/10 bg-[#181512] p-1 text-xs font-medium">
           <button
             type="button"
             onClick={() => setMode("login")}
-            className={`flex-1 rounded-lg py-2 transition ${mode === "login" ? "bg-white/15 text-white" : "text-slate-400 hover:text-white"}`}
+            className={`flex-1 rounded-lg py-2 transition ${mode === "login" ? "bg-[#C8A253]/20 text-[#E5C989]" : "text-[#A89F91] hover:text-[#F4EFE6]"}`}
           >
             Sign In
           </button>
           <button
             type="button"
             onClick={() => setMode("signup")}
-            className={`flex-1 rounded-lg py-2 transition ${mode === "signup" ? "bg-white/15 text-white" : "text-slate-400 hover:text-white"}`}
+            className={`flex-1 rounded-lg py-2 transition ${mode === "signup" ? "bg-[#C8A253]/20 text-[#E5C989]" : "text-[#A89F91] hover:text-[#F4EFE6]"}`}
           >
             Create Account
           </button>
         </div>
 
-        {error && <div className="mb-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{error}</div>}
+        {error && (
+          <div className="mb-3 rounded-xl border border-[#9F4A54]/50 bg-[#9F4A54]/15 px-3 py-2 text-xs text-[#E5A0A7]">
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
@@ -117,7 +121,7 @@ export const AuthModal: React.FC<{
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder={mode === "signup" ? "you@example.com" : "maya_lin or email"}
-              className="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white outline-none focus:border-rose-500"
+              className="w-full rounded-xl border border-[#F4EFE6]/10 bg-[#181512] px-3.5 py-2.5 text-sm text-[#F4EFE6] outline-none focus:border-[#C8A253]"
             />
           </div>
           {mode === "signup" && (
@@ -129,7 +133,7 @@ export const AuthModal: React.FC<{
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="sonic_owl"
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white outline-none focus:border-rose-500"
+                  className="w-full rounded-xl border border-[#F4EFE6]/10 bg-[#181512] px-3.5 py-2.5 text-sm text-[#F4EFE6] outline-none focus:border-[#C8A253]"
                 />
               </div>
               <div>
@@ -139,7 +143,7 @@ export const AuthModal: React.FC<{
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Alex Rivera"
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white outline-none focus:border-rose-500"
+                  className="w-full rounded-xl border border-[#F4EFE6]/10 bg-[#181512] px-3.5 py-2.5 text-sm text-[#F4EFE6] outline-none focus:border-[#C8A253]"
                 />
               </div>
             </div>
@@ -153,13 +157,13 @@ export const AuthModal: React.FC<{
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="At least 6 characters"
-              className="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white outline-none focus:border-rose-500"
+              className="w-full rounded-xl border border-[#F4EFE6]/10 bg-[#181512] px-3.5 py-2.5 text-sm text-[#F4EFE6] outline-none focus:border-[#C8A253]"
             />
           </div>
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-xl bg-white text-slate-950 font-semibold py-2.5 text-sm hover:bg-slate-200 transition disabled:opacity-60"
+            className="w-full rounded-xl bg-[#F4EFE6] text-[#0A0908] font-semibold py-2.5 text-sm hover:bg-[#C8A253] transition disabled:opacity-60"
           >
             {loading ? "Connecting..." : mode === "signup" ? "Create Account & Build Taste Profile" : "Sign In"}
           </button>
@@ -218,23 +222,23 @@ export const OnboardingPreferencesModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 overflow-y-auto">
-      <div className="relative my-8 w-full max-w-2xl rounded-3xl border border-white/15 bg-[#10101b] p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 overflow-y-auto">
+      <div className="relative my-8 w-full max-w-2xl rounded-2xl border border-[#C8A253]/25 bg-[#12100E] p-6 shadow-2xl">
         {onClose && (
           <button
             onClick={onClose}
-            className="absolute right-4 top-4 rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white"
+            className="absolute right-4 top-4 rounded-full p-2 text-[#A89F91] hover:bg-[#F4EFE6]/10 hover:text-[#F4EFE6]"
             aria-label="Close"
           >
             <X className="h-5 w-5" />
           </button>
         )}
         <div className="mb-5">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-3 py-1 text-xs font-medium text-rose-300">
-            <Sparkles className="h-3.5 w-3.5" /> Music Taste Calibration
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C8A253]/30 bg-[#C8A253]/12 px-3 py-1 text-xs font-medium text-[#E5C989]">
+            <Sparkles className="h-3.5 w-3.5 text-[#C8A253]" /> Music Taste Calibration
           </span>
-          <h2 className="mt-2 font-display text-2xl font-bold">Shape Your Musical DNA</h2>
-          <p className="text-sm text-slate-400">
+          <h2 className="mt-2 font-display text-3xl font-semibold text-[#F4EFE6]">Shape Your Musical DNA</h2>
+          <p className="text-sm text-[#A89F91]">
             Stored in your database profile and continuously refined as you listen, like, skip, and vibe.
           </p>
         </div>
@@ -250,8 +254,8 @@ export const OnboardingPreferencesModal: React.FC<{
                   onClick={() => toggleItem(genres, setGenres, g)}
                   className={`rounded-full px-3 py-1.5 text-xs font-medium border transition ${
                     genres.includes(g)
-                      ? "border-rose-500 bg-rose-500/20 text-white"
-                      : "border-white/10 bg-white/5 text-slate-300 hover:border-white/25"
+                      ? "border-[#C8A253] bg-[#C8A253]/20 text-[#F4EFE6]"
+                      : "border-[#F4EFE6]/10 bg-[#181512] text-[#A89F91] hover:border-[#C8A253]/35"
                   }`}
                 >
                   {g}
@@ -270,8 +274,8 @@ export const OnboardingPreferencesModal: React.FC<{
                   onClick={() => toggleItem(moods, setMoods, m)}
                   className={`rounded-full px-3 py-1.5 text-xs font-medium border transition ${
                     moods.includes(m)
-                      ? "border-violet-500 bg-violet-500/20 text-white"
-                      : "border-white/10 bg-white/5 text-slate-300 hover:border-white/25"
+                      ? "border-[#C8A253] bg-[#C8A253]/20 text-[#F4EFE6]"
+                      : "border-[#F4EFE6]/10 bg-[#181512] text-[#A89F91] hover:border-[#C8A253]/35"
                   }`}
                 >
                   {m}
@@ -291,8 +295,8 @@ export const OnboardingPreferencesModal: React.FC<{
                     onClick={() => toggleItem(decades, setDecades, d)}
                     className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition ${
                       decades.includes(d)
-                        ? "border-cyan-400 bg-cyan-500/20 text-white"
-                        : "border-white/10 bg-white/5 text-slate-300 hover:border-white/25"
+                        ? "border-[#C8A253] bg-[#C8A253]/20 text-[#F4EFE6]"
+                        : "border-[#F4EFE6]/10 bg-[#181512] text-[#A89F91] hover:border-[#C8A253]/35"
                     }`}
                   >
                     {d}
@@ -310,8 +314,8 @@ export const OnboardingPreferencesModal: React.FC<{
                     onClick={() => toggleItem(languages, setLanguages, l)}
                     className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition ${
                       languages.includes(l)
-                        ? "border-amber-400 bg-amber-500/20 text-white"
-                        : "border-white/10 bg-white/5 text-slate-300 hover:border-white/25"
+                        ? "border-[#C8A253] bg-[#C8A253]/20 text-[#F4EFE6]"
+                        : "border-[#F4EFE6]/10 bg-[#181512] text-[#A89F91] hover:border-[#C8A253]/35"
                     }`}
                   >
                     {l}
@@ -332,8 +336,8 @@ export const OnboardingPreferencesModal: React.FC<{
                     onClick={() => toggleItem(regions, setRegions, r)}
                     className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition ${
                       regions.includes(r)
-                        ? "border-orange-400 bg-orange-500/20 text-white"
-                        : "border-white/10 bg-white/5 text-slate-300 hover:border-white/25"
+                        ? "border-[#C8A253] bg-[#C8A253]/20 text-[#F4EFE6]"
+                        : "border-[#F4EFE6]/10 bg-[#181512] text-[#A89F91] hover:border-[#C8A253]/35"
                     }`}
                   >
                     {r}
@@ -347,7 +351,7 @@ export const OnboardingPreferencesModal: React.FC<{
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 placeholder="Mumbai, Guwahati, Chennai, Delhi..."
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-rose-500"
+                className="w-full rounded-xl border border-[#F4EFE6]/10 bg-[#181512] px-3 py-2 text-sm text-[#F4EFE6] outline-none focus:border-[#C8A253]"
               />
             </div>
           </div>
@@ -361,7 +365,7 @@ export const OnboardingPreferencesModal: React.FC<{
                 value={artistsText}
                 onChange={(e) => setArtistsText(e.target.value)}
                 placeholder="Daft Punk, Boston, A.R. Rahman"
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-rose-500"
+                className="w-full rounded-xl border border-[#F4EFE6]/10 bg-[#181512] px-3 py-2 text-sm text-[#F4EFE6] outline-none focus:border-[#C8A253]"
               />
             </div>
             <div>
@@ -372,7 +376,7 @@ export const OnboardingPreferencesModal: React.FC<{
                 value={songsText}
                 onChange={(e) => setSongsText(e.target.value)}
                 placeholder="Plastic Love, Nightcall"
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-rose-500"
+                className="w-full rounded-xl border border-[#F4EFE6]/10 bg-[#181512] px-3 py-2 text-sm text-[#F4EFE6] outline-none focus:border-[#C8A253]"
               />
             </div>
           </div>
@@ -383,7 +387,7 @@ export const OnboardingPreferencesModal: React.FC<{
               value={bio}
               onChange={(e) => setBio(e.target.value)}
               placeholder="What kind of soundscapes define your mood?"
-              className="w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white outline-none focus:border-rose-500"
+              className="w-full rounded-xl border border-[#F4EFE6]/10 bg-[#181512] px-3 py-2 text-sm text-[#F4EFE6] outline-none focus:border-[#C8A253]"
             />
           </div>
         </div>
@@ -402,7 +406,7 @@ export const OnboardingPreferencesModal: React.FC<{
             type="button"
             onClick={handleSave}
             disabled={saving}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:brightness-110 transition disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#C8A253] px-5 py-2.5 text-sm font-bold text-[#0A0908] hover:bg-[#D8B568] transition disabled:opacity-60"
           >
             <Check className="h-4 w-4" />
             {saving ? "Saving..." : "Save Music Interests"}

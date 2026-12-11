@@ -52,49 +52,56 @@ const TrackRow: React.FC<{
 }> = ({ track, rank, isCurrent, isPlaying, onPlay, onLike, onSave, onShare }) => {
   return (
     <div
-      className={`group flex items-center justify-between gap-3 rounded-2xl border p-3 transition ${
+      className={`group flex items-center justify-between gap-3 rounded-xl border p-3 transition ${
         isCurrent
-          ? "border-rose-400/50 bg-rose-500/10"
-          : "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]"
+          ? "border-[#C8A253]/55 bg-[#C8A253]/10"
+          : "border-[#F4EFE6]/10 bg-[#14120F] hover:border-[#C8A253]/30 hover:bg-[#191612]"
       }`}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-3.5">
         {rank !== undefined && (
-          <span className="w-6 flex-shrink-0 text-center text-xs font-bold tabular-nums text-slate-400">
-            {rank}
+          <span
+            className={`w-6 flex-shrink-0 text-center font-display text-sm font-semibold italic tabular-nums ${
+              rank <= 3 ? "text-[#C8A253]" : "text-[#8A8174]"
+            }`}
+          >
+            {String(rank).padStart(2, "0")}
           </span>
         )}
         <button
           onClick={onPlay}
           aria-label={`Play ${track.title}`}
-          className="relative h-12 w-12 flex-shrink-0 overflow-hidden rounded-xl bg-white/10"
+          className="relative h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg border border-[#F4EFE6]/10 bg-[#1E1B16]"
         >
           <img
-            src={track.artwork_url || "https://placehold.co/120x120/141428/white?text=AH"}
+            src={track.artwork_url || "https://placehold.co/120x120/171512/F4EFE6?text=AH"}
             alt={track.title}
             className="h-full w-full object-cover"
           />
-          <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
+          <div className="absolute inset-0 flex items-center justify-center bg-[#0A0908]/60 opacity-0 transition group-hover:opacity-100">
             {isCurrent && isPlaying ? (
-              <Pause className="h-4 w-4 text-white" />
+              <Pause className="h-4 w-4 text-[#C8A253]" />
             ) : (
-              <Play className="h-4 w-4 fill-current text-white" />
+              <Play className="h-4 w-4 fill-current text-[#F4EFE6]" />
             )}
           </div>
         </button>
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <button onClick={onPlay} className="truncate text-left text-sm font-semibold text-white hover:text-rose-200">
+            <button
+              onClick={onPlay}
+              className="truncate text-left text-sm font-semibold text-[#F4EFE6] hover:text-[#C8A253] transition"
+            >
               {track.title}
             </button>
             {(track.full_song_url || !track.is_preview) && (
-              <span className="flex-shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+              <span className="flex-shrink-0 rounded-full border border-[#6F8F72]/35 bg-[#6F8F72]/15 px-2 py-0.5 text-[10px] font-medium tracking-wide text-[#A5C7A8]">
                 Full
               </span>
             )}
           </div>
-          <div className="truncate text-xs text-slate-400">
+          <div className="truncate text-xs text-[#A89F91]">
             {track.artist} • {track.language || track.genre}
           </div>
         </div>
@@ -104,8 +111,10 @@ const TrackRow: React.FC<{
         <button
           onClick={() => onLike(track)}
           title="Like"
-          className={`rounded-xl p-2 transition ${
-            track.liked_by_me ? "text-rose-400" : "text-slate-400 hover:bg-white/10 hover:text-white"
+          className={`rounded-lg p-2 transition ${
+            track.liked_by_me
+              ? "text-[#C96B74]"
+              : "text-[#A89F91] hover:bg-[#F4EFE6]/[0.06] hover:text-[#F4EFE6]"
           }`}
         >
           <Heart className={`h-4 w-4 ${track.liked_by_me ? "fill-current" : ""}`} />
@@ -113,14 +122,14 @@ const TrackRow: React.FC<{
         <button
           onClick={() => onSave(track)}
           title="Save"
-          className="rounded-xl p-2 text-slate-400 transition hover:bg-white/10 hover:text-cyan-300"
+          className="rounded-lg p-2 text-[#A89F91] transition hover:bg-[#F4EFE6]/[0.06] hover:text-[#C8A253]"
         >
           <Bookmark className="h-4 w-4" />
         </button>
         <button
           onClick={() => onShare(track)}
           title="Share"
-          className="rounded-xl p-2 text-slate-400 transition hover:bg-white/10 hover:text-amber-300"
+          className="rounded-lg p-2 text-[#A89F91] transition hover:bg-[#F4EFE6]/[0.06] hover:text-[#F4EFE6]"
         >
           <Share2 className="h-4 w-4" />
         </button>
@@ -208,30 +217,33 @@ export const DiscoverView: React.FC<{
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 pb-32 pt-6 space-y-6">
-      {/* Header & Refresh */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto w-full max-w-5xl px-4 pb-32 pt-6 space-y-7">
+      {/* Editorial Header & Sync Status */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#C8A253]/15 pb-5">
         <div>
-          <h1 className="font-display text-2xl font-extrabold text-white">Discover</h1>
-          <p className="text-xs text-slate-400">
-            Bollywood Top Played & Trending Songs — {formatSyncTime(lastSyncAt)}
+          <span className="block text-[10px] font-semibold uppercase tracking-[0.26em] text-[#C8A253]">
+            Curated Selection
+          </span>
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#F4EFE6]">Discover</h1>
+          <p className="mt-0.5 text-xs text-[#A89F91]">
+            Bollywood Top Played &amp; Trending Songs — {formatSyncTime(lastSyncAt)}
           </p>
         </div>
 
         <button
           onClick={handleRefreshAll}
           disabled={refreshing}
-          className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-full border border-[#C8A253]/35 bg-[#171512] px-4 py-2 text-xs font-medium text-[#F4EFE6] transition hover:border-[#C8A253] hover:bg-[#C8A253]/10 disabled:opacity-50"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+          <RefreshCw className={`h-3.5 w-3.5 text-[#C8A253] ${refreshing ? "animate-spin" : ""}`} />
           {refreshing ? "Updating..." : "Refresh Songs"}
         </button>
       </div>
 
-      {/* Search */}
-      <form onSubmit={handleSearch} className="flex gap-2">
+      {/* Classic Search Bar */}
+      <form onSubmit={handleSearch} className="flex gap-2.5">
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+          <Search className="pointer-events-none absolute left-4 top-3 h-4 w-4 text-[#8A8174]" />
           <input
             value={searchQ}
             onChange={(e) => {
@@ -239,13 +251,13 @@ export const DiscoverView: React.FC<{
               if (!e.target.value.trim()) setSearchResults(null);
             }}
             placeholder="Search songs, singers, Bollywood hits..."
-            className="w-full rounded-2xl border border-white/10 bg-white/[0.04] py-2.5 pl-10 pr-4 text-sm text-white placeholder-slate-500 outline-none focus:border-rose-400"
+            className="w-full rounded-xl border border-[#F4EFE6]/10 bg-[#14120F] py-2.5 pl-11 pr-4 text-sm text-[#F4EFE6] placeholder-[#787065] outline-none focus:border-[#C8A253]/60 transition"
           />
         </div>
         <button
           type="submit"
           disabled={searching}
-          className="rounded-2xl bg-gradient-to-r from-rose-500 to-violet-600 px-5 text-sm font-semibold text-white hover:brightness-110 transition disabled:opacity-50"
+          className="rounded-xl bg-[#C8A253] px-5 text-xs font-bold uppercase tracking-wider text-[#0A0908] hover:bg-[#D8B568] transition disabled:opacity-50"
         >
           {searching ? "..." : "Search"}
         </button>
@@ -255,21 +267,21 @@ export const DiscoverView: React.FC<{
       {searchResults ? (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-white">
-              Results for “{searchQ}” ({searchResults.length})
+            <h2 className="font-display text-2xl font-semibold text-[#F4EFE6]">
+              Results for &ldquo;{searchQ}&rdquo; ({searchResults.length})
             </h2>
             <button
               onClick={() => {
                 setSearchQ("");
                 setSearchResults(null);
               }}
-              className="text-xs font-medium text-slate-400 hover:text-white"
+              className="text-xs font-medium text-[#C8A253] hover:text-[#F4EFE6]"
             >
               Clear
             </button>
           </div>
           {searchResults.length === 0 ? (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-center text-sm text-slate-400">
+            <div className="rounded-xl border border-[#F4EFE6]/10 bg-[#14120F] p-8 text-center text-sm text-[#A89F91]">
               No matching tracks found. Try another song or singer.
             </div>
           ) : (
@@ -291,7 +303,7 @@ export const DiscoverView: React.FC<{
         </section>
       ) : (
         <>
-          {/* Clean Category Pills */}
+          {/* Understated Editorial Category Filter Pills */}
           <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
             {CATEGORIES.map((c) => {
               const Icon = c.icon;
@@ -300,10 +312,10 @@ export const DiscoverView: React.FC<{
                 <button
                   key={c.id}
                   onClick={() => setCategory(c.id)}
-                  className={`inline-flex flex-shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition ${
+                  className={`inline-flex flex-shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium transition ${
                     active
-                      ? "bg-white text-slate-950 shadow-sm"
-                      : "border border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/10 hover:text-white"
+                      ? "bg-[#C8A253] text-[#0A0908] font-semibold shadow-sm"
+                      : "border border-[#F4EFE6]/10 bg-[#14120F] text-[#A89F91] hover:border-[#C8A253]/35 hover:text-[#F4EFE6]"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -316,51 +328,51 @@ export const DiscoverView: React.FC<{
           {loading ? (
             <div className="grid gap-3 md:grid-cols-2">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="h-20 animate-pulse rounded-2xl bg-white/[0.04]" />
+                <div key={i} className="h-20 animate-pulse rounded-xl bg-[#161411]" />
               ))}
             </div>
           ) : category === "all" ? (
-            <div className="space-y-8">
+            <div className="space-y-10">
               {/* Section 1: Bollywood Top Played */}
-              <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Music className="h-5 w-5 text-rose-400" />
-                    <h2 className="font-display text-lg font-bold text-white">Bollywood Top Played</h2>
+              <section className="space-y-4">
+                <div className="flex items-end justify-between border-b border-[#F4EFE6]/10 pb-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <Music className="h-4 w-4 text-[#C8A253]" />
+                    <h2 className="font-display text-2xl font-semibold text-[#F4EFE6]">Bollywood Top Played</h2>
                   </div>
                   <button
                     onClick={() => setCategory("bollywood_top")}
-                    className="text-xs font-semibold text-rose-300 hover:text-rose-200"
+                    className="text-xs font-medium tracking-wide text-[#C8A253] hover:text-[#F4EFE6] transition"
                   >
-                    See all
+                    View all →
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4">
                   {bollywoodTop.slice(0, 8).map((track, idx) => {
                     const isCurr = currentTrack?.id === track.id;
                     return (
                       <div
                         key={track.id}
-                        className={`group rounded-2xl border p-3 transition ${
+                        className={`group rounded-xl border p-3 transition ${
                           isCurr
-                            ? "border-rose-400/50 bg-rose-500/10"
-                            : "border-white/10 bg-white/[0.03] hover:border-white/20 hover:bg-white/[0.06]"
+                            ? "border-[#C8A253]/60 bg-[#C8A253]/10"
+                            : "border-[#F4EFE6]/10 bg-[#14120F] hover:border-[#C8A253]/35 hover:bg-[#191612]"
                         }`}
                       >
                         <button
                           onClick={() => playOrToggle(track, bollywoodTop, idx)}
-                          className="relative mb-2.5 block aspect-square w-full overflow-hidden rounded-xl bg-white/10"
+                          className="relative mb-3 block aspect-square w-full overflow-hidden rounded-lg border border-[#F4EFE6]/10 bg-[#1D1A15]"
                         >
                           <img
-                            src={track.artwork_url || "https://placehold.co/300x300/141428/white?text=AH"}
+                            src={track.artwork_url || "https://placehold.co/300x300/171512/F4EFE6?text=AH"}
                             alt={track.title}
-                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                            className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                           />
-                          <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
-                            #{idx + 1}
+                          <span className="absolute left-2 top-2 rounded-full border border-[#C8A253]/40 bg-[#0A0908]/85 px-2.5 py-0.5 font-display text-[11px] font-semibold italic text-[#C8A253] backdrop-blur-sm">
+                            No. {String(idx + 1).padStart(2, "0")}
                           </span>
-                          <div className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-950 shadow-lg transition group-hover:scale-105">
+                          <div className="absolute bottom-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-[#F4EFE6] text-[#0A0908] shadow-lg transition group-hover:scale-105 group-hover:bg-[#C8A253]">
                             {isCurr && isPlaying ? (
                               <Pause className="h-4 w-4" />
                             ) : (
@@ -368,22 +380,28 @@ export const DiscoverView: React.FC<{
                             )}
                           </div>
                         </button>
-                        <div className="truncate text-sm font-semibold text-white">{track.title}</div>
-                        <div className="truncate text-xs text-slate-400">{track.artist}</div>
-                        <div className="mt-2 flex items-center justify-between text-slate-400">
-                          <span className="truncate text-[10px] text-slate-500">{track.language || "Hindi"}</span>
+                        <div className="truncate font-display text-base font-semibold text-[#F4EFE6]">
+                          {track.title}
+                        </div>
+                        <div className="truncate text-xs text-[#A89F91]">{track.artist}</div>
+                        <div className="mt-2.5 flex items-center justify-between border-t border-[#F4EFE6]/[0.06] pt-2 text-[#8A8174]">
+                          <span className="truncate text-[10px] uppercase tracking-wider">
+                            {track.language || "Hindi"}
+                          </span>
                           <div className="flex items-center gap-1">
                             <button
                               onClick={() => onLike(track)}
                               aria-label="Like"
-                              className={`rounded-lg p-1 hover:bg-white/10 ${track.liked_by_me ? "text-rose-400" : ""}`}
+                              className={`rounded-md p-1 hover:bg-[#F4EFE6]/10 ${
+                                track.liked_by_me ? "text-[#C96B74]" : ""
+                              }`}
                             >
                               <Heart className={`h-3.5 w-3.5 ${track.liked_by_me ? "fill-current" : ""}`} />
                             </button>
                             <button
                               onClick={() => onSave(track)}
                               aria-label="Save"
-                              className="rounded-lg p-1 hover:bg-white/10 hover:text-cyan-300"
+                              className="rounded-md p-1 hover:bg-[#F4EFE6]/10 hover:text-[#C8A253]"
                             >
                               <Bookmark className="h-3.5 w-3.5" />
                             </button>
@@ -396,17 +414,17 @@ export const DiscoverView: React.FC<{
               </section>
 
               {/* Section 2: Trending Songs */}
-              <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Flame className="h-5 w-5 text-orange-400" />
-                    <h2 className="font-display text-lg font-bold text-white">Trending Songs</h2>
+              <section className="space-y-4">
+                <div className="flex items-end justify-between border-b border-[#F4EFE6]/10 pb-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <Flame className="h-4 w-4 text-[#C8A253]" />
+                    <h2 className="font-display text-2xl font-semibold text-[#F4EFE6]">Trending Songs</h2>
                   </div>
                   <button
                     onClick={() => setCategory("trending")}
-                    className="text-xs font-semibold text-orange-300 hover:text-orange-200"
+                    className="text-xs font-medium tracking-wide text-[#C8A253] hover:text-[#F4EFE6] transition"
                   >
-                    See all
+                    View all →
                   </button>
                 </div>
 
@@ -428,10 +446,12 @@ export const DiscoverView: React.FC<{
               </section>
             </div>
           ) : (
-            <section className="space-y-3">
-              <h2 className="font-display text-lg font-bold text-white">
-                {CATEGORIES.find((c) => c.id === category)?.label}
-              </h2>
+            <section className="space-y-4">
+              <div className="border-b border-[#F4EFE6]/10 pb-2.5">
+                <h2 className="font-display text-2xl font-semibold text-[#F4EFE6]">
+                  {CATEGORIES.find((c) => c.id === category)?.label}
+                </h2>
+              </div>
               <div className="grid gap-2.5 md:grid-cols-2">
                 {sectionTracks.map((track, idx) => (
                   <TrackRow

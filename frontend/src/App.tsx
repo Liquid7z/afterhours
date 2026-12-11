@@ -265,17 +265,17 @@ const AfterhoursShell: React.FC<{
   ];
 
   return (
-    <div className="min-h-screen bg-[#07070d] text-white flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#0A0908] text-[#F4EFE6] flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-r border-white/10 bg-[#0b0b14] p-5 justify-between z-30">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-[#C8A253]/15 bg-[#0F0E0C] px-6 py-7 justify-between z-30">
         <div>
-          <div className="flex items-center gap-3 mb-7">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-orange-500 via-rose-500 to-violet-600 shadow-lg">
-              <Disc3 className="h-5 w-5 text-white" />
+          <div className="flex items-center gap-3.5 mb-9 pb-6 border-b border-[#C8A253]/15">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#C8A253]/45 bg-[#191611] shadow-[0_0_24px_rgba(200,162,83,0.12)]">
+              <Disc3 className="h-5 w-5 text-[#C8A253]" />
             </div>
             <div>
-              <span className="font-display text-lg font-extrabold tracking-tight">AFTERHOURS</span>
-              <span className="block text-[10px] uppercase tracking-widest text-orange-400">Scroll • Discover • Listen</span>
+              <span className="font-display text-xl font-bold tracking-[0.06em] text-[#F4EFE6]">AFTERHOURS</span>
+              <span className="block text-[9px] uppercase tracking-[0.26em] text-[#C8A253]">Curated Listening</span>
             </div>
           </div>
 
@@ -287,13 +287,13 @@ const AfterhoursShell: React.FC<{
                 <button
                   key={item.id}
                   onClick={() => setPage(item.id)}
-                  className={`flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold transition ${
+                  className={`flex w-full items-center gap-3.5 rounded-xl px-4 py-3 text-sm font-medium transition ${
                     active
-                      ? "bg-gradient-to-r from-orange-500/20 to-rose-500/15 text-white border border-orange-500/35"
-                      : "text-slate-400 hover:bg-white/5 hover:text-white"
+                      ? "bg-[#C8A253]/12 text-[#F4EFE6] border border-[#C8A253]/35 shadow-sm"
+                      : "text-[#A89F91] hover:bg-[#F4EFE6]/[0.04] hover:text-[#F4EFE6] border border-transparent"
                   }`}
                 >
-                  <Icon className={`h-4 w-4 ${active ? "text-orange-400" : ""}`} />
+                  <Icon className={`h-4 w-4 ${active ? "text-[#C8A253]" : "text-[#8A8174]"}`} />
                   {item.label}
                 </button>
               );
@@ -301,45 +301,47 @@ const AfterhoursShell: React.FC<{
           </nav>
 
           {user && (
-            <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-[11px]">
+            <div className="mt-6 rounded-xl border border-[#C8A253]/15 bg-[#161411] px-3.5 py-2.5 text-[11px]">
               {refreshState === "syncing" && (
-                <span className="flex items-center gap-1.5 text-cyan-300">
+                <span className="flex items-center gap-1.5 text-[#C8A253]">
                   <RefreshCw className="h-3 w-3 animate-spin" /> Refreshing Music DNA...
                 </span>
               )}
-              {refreshState === "recomputed" && <span className="text-emerald-300 font-medium">Music DNA refreshed</span>}
-              {refreshState === "unchanged" && <span className="text-slate-400">Music DNA up to date</span>}
+              {refreshState === "recomputed" && <span className="text-[#8FA88E] font-medium">Music DNA refreshed</span>}
+              {refreshState === "unchanged" && <span className="text-[#A89F91]">Music DNA up to date</span>}
               {(refreshState === "offline" || refreshState === "error" || isOffline) && (
                 <button
                   onClick={() => void triggerTasteRefresh({ force: true, includeFeed: false, mode: feedMode })}
-                  className="flex items-center gap-1.5 text-amber-300 hover:text-amber-200"
+                  className="flex items-center gap-1.5 text-[#D8B467] hover:text-[#F4EFE6]"
                 >
-                  <WifiOff className="h-3 w-3" /> Offline cache • Tap to retry
+                  <WifiOff className="h-3 w-3" /> Offline cache • Retry
                 </button>
               )}
             </div>
           )}
         </div>
 
-        <div className="space-y-2.5 border-t border-white/10 pt-4">
+        <div className="space-y-2.5 border-t border-[#C8A253]/15 pt-5">
           {user ? (
             <div className="flex items-center justify-between gap-2">
-              <button onClick={() => setPage("dna")} className="flex items-center gap-2.5 min-w-0 text-left">
+              <button onClick={() => setPage("dna")} className="flex items-center gap-2.5 min-w-0 text-left group">
                 <div
-                  className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                  className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-[#C8A253]/40 text-xs font-bold text-[#F4EFE6]"
                   style={{ backgroundColor: user.avatar_color }}
                 >
                   {user.display_name.slice(0, 1).toUpperCase()}
                 </div>
                 <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold text-white">{user.display_name}</div>
-                  <div className="truncate text-[10px] text-slate-400">{user.city || user.username}</div>
+                  <div className="truncate text-xs font-semibold text-[#F4EFE6] group-hover:text-[#C8A253] transition">
+                    {user.display_name}
+                  </div>
+                  <div className="truncate text-[10px] text-[#A89F91]">{user.city || user.username}</div>
                 </div>
               </button>
               <button
                 onClick={handleLogout}
                 title="Sign out"
-                className="rounded-xl border border-white/10 bg-white/5 p-2 text-slate-300 hover:text-rose-300"
+                className="rounded-lg border border-[#F4EFE6]/10 bg-[#171512] p-2 text-[#A89F91] hover:border-[#C8A253]/30 hover:text-[#F4EFE6] transition"
               >
                 <LogOut className="h-3.5 w-3.5" />
               </button>
@@ -347,7 +349,7 @@ const AfterhoursShell: React.FC<{
           ) : (
             <button
               onClick={() => setShowAuthModal(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-500 to-rose-500 py-2.5 text-xs font-semibold text-white"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#C8A253] py-2.5 text-xs font-bold tracking-wide text-[#0A0908] hover:bg-[#D8B568] transition"
             >
               <LogIn className="h-4 w-4" /> Sign In / Demo
             </button>
@@ -356,26 +358,29 @@ const AfterhoursShell: React.FC<{
       </aside>
 
       {/* Main Stage */}
-      <div className={`flex-1 lg:pl-60 ${page === "scroll" ? "pb-16 lg:pb-0" : "pb-32 lg:pb-24"}`}>
+      <div className={`flex-1 lg:pl-64 ${page === "scroll" ? "pb-16 lg:pb-0" : "pb-32 lg:pb-24"}`}>
         {page !== "scroll" && (
-          <header className="sticky top-0 z-20 flex items-center justify-between border-b border-white/10 bg-[#07070d]/85 px-4 sm:px-6 py-3 backdrop-blur-xl lg:hidden">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-rose-500">
-                <Disc3 className="h-4 w-4 text-white" />
+          <header className="sticky top-0 z-20 flex items-center justify-between border-b border-[#C8A253]/15 bg-[#0A0908]/90 px-4 sm:px-6 py-3.5 backdrop-blur-xl lg:hidden">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[#C8A253]/45 bg-[#191611]">
+                <Disc3 className="h-4 w-4 text-[#C8A253]" />
               </div>
-              <span className="font-display text-base font-extrabold tracking-tight">AFTERHOURS</span>
+              <span className="font-display text-lg font-bold tracking-[0.06em] text-[#F4EFE6]">AFTERHOURS</span>
             </div>
             <div className="flex items-center gap-2">
-              {refreshState === "syncing" && <RefreshCw className="h-3.5 w-3.5 animate-spin text-cyan-300" />}
+              {refreshState === "syncing" && <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#C8A253]" />}
               {!user ? (
                 <button
                   onClick={() => setShowAuthModal(true)}
-                  className="inline-flex items-center gap-1 rounded-full bg-orange-500 px-3.5 py-1.5 text-xs font-semibold text-white"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#C8A253] px-3.5 py-1.5 text-xs font-bold text-[#0A0908]"
                 >
                   <LogIn className="h-3.5 w-3.5" /> Sign In
                 </button>
               ) : (
-                <button onClick={() => setPage("dna")} className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold">
+                <button
+                  onClick={() => setPage("dna")}
+                  className="rounded-full border border-[#C8A253]/25 bg-[#161411] px-3 py-1 text-xs font-medium text-[#F4EFE6]"
+                >
                   {user.display_name}
                 </button>
               )}
@@ -385,13 +390,13 @@ const AfterhoursShell: React.FC<{
 
         <main className={page === "scroll" ? "mx-auto max-w-4xl sm:p-4" : "mx-auto max-w-6xl p-3 sm:p-6"}>
           {(isOffline || refreshState === "offline") && (
-            <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
+            <div className="mb-3 flex items-center justify-between rounded-xl border border-[#C8A253]/30 bg-[#C8A253]/10 px-4 py-2 text-xs text-[#E5C989]">
               <span className="inline-flex items-center gap-2">
-                <WifiOff className="h-3.5 w-3.5" /> Offline or connection interrupted — showing saved Music DNA & tracks.
+                <WifiOff className="h-3.5 w-3.5 text-[#C8A253]" /> Offline or connection interrupted — showing saved Music DNA &amp; tracks.
               </span>
               <button
                 onClick={() => void triggerTasteRefresh({ force: true, includeFeed: false, mode: feedMode })}
-                className="rounded-lg bg-amber-400/20 px-2.5 py-1 font-semibold hover:bg-amber-400/30"
+                className="rounded-lg bg-[#C8A253]/20 px-2.5 py-1 font-semibold hover:bg-[#C8A253]/30 transition"
               >
                 Retry
               </button>
@@ -450,7 +455,7 @@ const AfterhoursShell: React.FC<{
       <PersistentPlayer hideMiniBar={page === "scroll"} onLike={handleLike} onSave={handleSave} onShare={handleShare} />
 
       {/* Mobile Bottom Nav */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 flex lg:hidden border-t border-white/10 bg-[#0b0b14]/95 backdrop-blur-xl h-16">
+      <nav className="fixed bottom-0 inset-x-0 z-40 flex lg:hidden border-t border-[#C8A253]/15 bg-[#0F0E0C]/95 backdrop-blur-xl h-16">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = page === item.id;
@@ -458,8 +463,8 @@ const AfterhoursShell: React.FC<{
             <button
               key={item.id}
               onClick={() => setPage(item.id)}
-              className={`flex flex-1 flex-col items-center justify-center text-[10px] font-semibold ${
-                active ? "text-orange-400" : "text-slate-400"
+              className={`flex flex-1 flex-col items-center justify-center text-[10px] font-medium tracking-wide ${
+                active ? "text-[#C8A253]" : "text-[#A89F91]"
               }`}
             >
               <Icon className="h-4 w-4 mb-0.5" />
@@ -470,7 +475,7 @@ const AfterhoursShell: React.FC<{
       </nav>
 
       {toast && (
-        <div className="fixed top-5 right-5 z-50 rounded-2xl border border-white/15 bg-[#161626] px-4 py-2.5 text-xs font-semibold text-white shadow-2xl">
+        <div className="fixed top-5 right-5 z-50 rounded-xl border border-[#C8A253]/35 bg-[#171512] px-4 py-2.5 text-xs font-medium text-[#F4EFE6] shadow-2xl">
           {toast}
         </div>
       )}
