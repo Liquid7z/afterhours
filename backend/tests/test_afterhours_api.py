@@ -30,6 +30,13 @@ def test_health_and_full_song_support(client: TestClient):
     assert body["cached_tracks"] > 0
     assert body["full_song_tracks"] > 0
 
+    spa = client.get("/")
+    assert spa.status_code == 200
+    assert "AFTERHOURS" in spa.text
+
+    missing_api = client.get("/api/does-not-exist")
+    assert missing_api.status_code == 404
+
     full_feed = client.get("/api/music/feed?mode=full_songs")
     assert full_feed.status_code == 200
     tracks = full_feed.json()["tracks"]
