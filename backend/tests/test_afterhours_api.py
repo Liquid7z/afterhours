@@ -141,3 +141,30 @@ def test_save_like_and_activity_control(client: TestClient):
     )
     assert rec.status_code == 200
     assert rec.json()["recorded"] is False
+
+
+def test_supabase_missing_tables_graceful_fallback(tmp_path, monkeypatch):
+    import httpx
+
+    db_file = tmp_path / "fallback.db"
+    monkeypatch.setenv("AFTERHOURS_DB_PATH", str(db_file))
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "fake-service-role-key")
+    from app.core.config import get_settings
+    from app.db.supabase_store import SupabaseStore
+
+    async def mock_404(self, *args, **kwargs):
+        req = httpx.Request("GET", "https://example.supabase.co/rest/v1/tracks")
+        resp = httpx.Response(404, request=req)
+        raise httpx.HTTPStatusError("404 Not Found", request=req, response=resp)
+
+    monkeypatch.setattr(SupabaseStore, "list_tracks", mock_404)
+    get_settings.cache_clear()
+    app = create_app()
+    with TestClient(app) as tc:
+        h = tc.get("/api/health")
+        assert h.status_code == 200
+        body = h.json()
+        assert body["storage_backend"] == "sqlite_local"
+        assert body["storage_warning"]
+    get_settings.cache_clear()

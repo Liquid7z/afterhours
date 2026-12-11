@@ -138,8 +138,44 @@ class SupabaseStore:
         if not tracks:
             return
         now = _now_iso()
-        payload = [{**t, "created_at": t.get("created_at") or now} for t in tracks]
-        await self._post("tracks", payload, prefer="resolution=merge-duplicates,return=minimal")
+        payload = [
+            {
+                "id": t["id"],
+                "external_source": t["external_source"],
+                "external_id": t["external_id"],
+                "title": t["title"],
+                "artist": t["artist"],
+                "album": t.get("album", ""),
+                "genre": t.get("genre", "Indie"),
+                "mood": t.get("mood", "Chill"),
+                "language": t.get("language", "Hindi"),
+                "region": t.get("region", "Pan-India"),
+                "state": t.get("state", ""),
+                "is_indian": bool(t.get("is_indian", True)),
+                "chart_rank": t.get("chart_rank"),
+                "chart_source": t.get("chart_source", ""),
+                "category_tags": t.get("category_tags", []),
+                "decade": t.get("decade", "2020s"),
+                "release_year": int(t.get("release_year", 2024)),
+                "duration_sec": int(t.get("duration_sec", 30)),
+                "highlight_start_sec": int(t.get("highlight_start_sec", 0)),
+                "stream_url": t["stream_url"],
+                "full_song_url": t.get("full_song_url"),
+                "youtube_video_id": t.get("youtube_video_id"),
+                "is_preview": bool(t.get("is_preview", False)),
+                "artwork_url": t.get("artwork_url", ""),
+                "license_note": t.get("license_note", "Authorized stream"),
+                "attribution_url": t.get("attribution_url", ""),
+                "tags": t.get("tags", []),
+                "lyrics_moments": t.get("lyrics_moments", []),
+                "trending_score": float(t.get("trending_score", 0.0)),
+                "is_classic": bool(t.get("is_classic", False)),
+                "created_at": t.get("created_at") or now,
+            }
+            for t in tracks
+        ]
+        for i in range(0, len(payload), 25):
+            await self._post("tracks", payload[i : i + 25], prefer="resolution=merge-duplicates,return=minimal")
 
     async def get_track(self, track_id: str) -> dict[str, Any] | None:
         rows = await self._get("tracks", {"id": f"eq.{track_id}", "limit": 1})

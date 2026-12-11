@@ -11,9 +11,11 @@ from app.api.routes import router
 from app.core.config import get_settings
 from app.db.factory import create_store
 from app.db.seed import ensure_seeded
+from app.db.sqlite_store import SQLiteStore
 from app.services.music_catalog import MusicCatalogService
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("afterhours.startup")
 
 
 def _find_frontend_dist() -> Path | None:
@@ -37,8 +39,25 @@ async def lifespan(app: FastAPI):
         jamendo_client_id=settings.jamendo_client_id,
         youtube_api_key=settings.youtube_api_key,
     )
+    app.state.storage_warning = None
     await store.init()
-    await ensure_seeded(store, catalog)
+    try:
+        await ensure_seeded(store, catalog)
+    except Exception as exc:
+        if settings.use_supabase:
+            logger.warning(
+                "Supabase initialization failed (%s). Run supabase/setup_all.sql in Supabase SQL Editor. Falling back to local SQLite store so app remains online.",
+                exc,
+            )
+            await store.close()
+            store = SQLiteStore(settings.resolved_db_path)
+            await store.init()
+            await ensure_seeded(store, catalog)
+            app.state.storage_warning = (
+                "Supabase tables unavailable (run supabase/setup_all.sql in Supabase SQL Editor). Using local SQLite fallback."
+            )
+        else:
+            raise
     app.state.store = store
     app.state.catalog = catalog
     try:

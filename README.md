@@ -25,10 +25,10 @@ python -m uvicorn app.main:app --reload --port 8000
 cd d:\REA\rea\afterhours\frontend
 npm run dev
 ```
-Open `http://127.0.0.1:5173/`. Run [001_initial_schema.sql](supabase/migrations/001_initial_schema.sql), [002_india_market.sql](supabase/migrations/002_india_market.sql), and [003_taste_profiles_cache.sql](supabase/migrations/003_taste_profiles_cache.sql) in Supabase and set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env` for Supabase Cloud mode.
+Open `http://127.0.0.1:5173/`. Run [setup_all.sql](supabase/setup_all.sql) (or the individual migrations in `supabase/migrations/`) in your Supabase SQL Editor and set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env` for Supabase Cloud mode.
 
 ## Deploy on Render
 AFTERHOURS includes [render.yaml](render.yaml) and a multi-stage [Dockerfile](Dockerfile) that builds the React frontend and serves both the SPA and FastAPI backend from a single Render Web Service:
 1. Push to GitHub and open **Render Dashboard → New → Blueprint** (or **New → Web Service** with Docker runtime).
 2. Connect `Liquid7z/afterhours` (`main` branch). Render automatically detects `render.yaml` (`healthCheckPath: /api/health`).
-3. Add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in Render Environment Variables for persistent Postgres storage across deploys (without them, Render uses ephemeral `/tmp/afterhours.db`). Optionally add `YOUTUBE_API_KEY` or `JAMENDO_CLIENT_ID`.
+3. Run [setup_all.sql](supabase/setup_all.sql) in your Supabase SQL Editor, then add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in Render Environment Variables for persistent Postgres storage across deploys (if Supabase tables are not created yet, AFTERHOURS logs a warning and falls back to `/tmp/afterhours.db` so the deploy stays healthy). Optionally add `YOUTUBE_API_KEY` or `JAMENDO_CLIENT_ID`.

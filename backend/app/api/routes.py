@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.api.deps import get_catalog, get_current_user, get_optional_user, get_store
 from app.core.config import Settings, get_settings
@@ -85,6 +85,7 @@ async def _hydrate_tracks(
 
 @router.get("/health")
 async def health(
+    request: Request,
     store: DatabaseStore = Depends(get_store),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
@@ -100,6 +101,7 @@ async def health(
         "brand": "AFTERHOURS",
         "primary_market": "India",
         "storage_backend": store.backend_name,
+        "storage_warning": getattr(request.app.state, "storage_warning", None),
         "music_sources": sources,
         "youtube_live_enabled": bool(settings.youtube_api_key),
         "cached_tracks": len(tracks),
