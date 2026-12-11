@@ -87,7 +87,7 @@ export const ScrollDiscoveryView: React.FC<{
   const [moreTrack, setMoreTrack] = useState<Track | null>(null);
   const [showQueue, setShowQueue] = useState(false);
   const [lyricsCache, setLyricsCache] = useState<
-    Record<string, { licensed: boolean; synced: TrackMoment[]; moments: TrackMoment[] }>
+    Record<string, { licensed: boolean; source?: string; attribution?: string; synced: TrackMoment[]; moments: TrackMoment[] }>
   >({});
 
   // Reset scroll index when feed mode changes or tracks completely reset
@@ -115,7 +115,13 @@ export const ScrollDiscoveryView: React.FC<{
       .then((res) => {
         setLyricsCache((prev) => ({
           ...prev,
-          [active.id]: { licensed: res.lyrics_licensed, synced: res.synced_lyrics, moments: res.lyrics_moments },
+          [active.id]: {
+            licensed: res.lyrics_licensed,
+            source: res.lyrics_source,
+            attribution: res.attribution,
+            synced: res.synced_lyrics || [],
+            moments: res.lyrics_moments || [],
+          },
         }));
       })
       .catch(() => {});
@@ -181,8 +187,16 @@ export const ScrollDiscoveryView: React.FC<{
   const getLinesForTrack = (t: Track) => {
     const cached = lyricsCache[t.id];
     const licensed = cached?.licensed ?? Boolean(t.lyrics_licensed);
-    const lines = licensed ? cached?.synced || t.synced_lyrics || [] : cached?.moments || t.lyrics_moments || [];
-    return { licensed, lines };
+    const synced = cached?.synced?.length ? cached.synced : t.synced_lyrics || [];
+    const lines = synced.length > 0 ? synced : cached?.moments || t.lyrics_moments || [];
+    const attribution =
+      cached?.attribution ||
+      (licensed
+        ? "Licensed Time-Synced Lyrics"
+        : synced.length > 0
+          ? "Community Lyrics • LRCLIB / Lyrics.ovh"
+          : "Track Story & Listening Cues");
+    return { licensed, hasLyrics: synced.length > 0, attribution, lines };
   };
 
   const getActiveLineIndex = (lines: TrackMoment[], timeSec: number) => {
@@ -238,7 +252,7 @@ export const ScrollDiscoveryView: React.FC<{
             const isActive = currentTrack?.id === track.id;
             const isFullAudio = !track.is_preview || Boolean(track.full_song_url);
             const grad = CARD_BACKDROPS[idx % CARD_BACKDROPS.length];
-            const { licensed, lines } = getLinesForTrack(track);
+            const { hasLyrics, lines } = getLinesForTrack(track);
             const activeLineIdx = isActive ? getActiveLineIndex(lines, currentTime) : 0;
             const windowStart = Math.max(0, activeLineIdx - 1);
             const rollingLines = lines.slice(windowStart, windowStart + 3);
@@ -318,7 +332,7 @@ export const ScrollDiscoveryView: React.FC<{
                   >
                     <div className="mb-1.5 flex items-center justify-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#A89F91]">
                       <Music2 className="h-3 w-3 text-[#C8A253]" />
-                      {licensed ? "Synced Lyrics • Tap to expand" : "Track Story • Tap for cues"}
+                      {hasLyrics ? "Synced Lyrics • Tap to expand" : "Track Story • Tap for cues"}
                     </div>
                     <div className="space-y-1">
                       {rollingLines.map((m, rIdx) => {
@@ -539,10 +553,7 @@ export const ScrollDiscoveryView: React.FC<{
             <div>
               <h3 className="font-display text-2xl font-semibold text-[#F4EFE6]">{lyricsModalTrack.title}</h3>
               <p className="text-xs text-[#A89F91]">
-                {lyricsModalTrack.artist} •{" "}
-                {getLinesForTrack(lyricsModalTrack).licensed
-                  ? "Licensed Time-Synced Lyrics (tap line to seek)"
-                  : "Curated Track Story & Listening Cues"}
+                {lyricsModalTrack.artist} • {getLinesForTrack(lyricsModalTrack).attribution}
               </p>
             </div>
             <button

@@ -6,8 +6,12 @@ export interface TrackMoment {
 
 export interface Track {
   id: string;
+  canonical_id?: string;
   external_source: string;
   external_id: string;
+  source_attribution?: string;
+  available_sources?: string[];
+  playback_availability?: "full" | "preview_30s" | string;
   title: string;
   artist: string;
   album: string;
@@ -176,4 +180,48 @@ export interface DiscoverSectionResponse {
   section: string;
   tracks: Track[];
   last_catalog_sync_at?: string | null;
+}
+
+export interface RadioStation {
+  id: string;
+  external_source: string;
+  external_id: string;
+  name: string;
+  stream_url: string;
+  homepage: string;
+  favicon: string;
+  country: string;
+  language: string;
+  codec: string;
+  bitrate: number;
+  tags: string[];
+  source_attribution: string;
+}
+
+export interface MusicEvent {
+  id: string;
+  title: string;
+  kind: string;
+  city: string;
+  country: string;
+  venue: string;
+  starts_at: string;
+  ends_at: string;
+  url: string;
+  source: string;
+}
+
+export interface ArtistEnrichment {
+  artist: string;
+  country: string;
+  area: string;
+  mbid: string;
+  genre: string;
+  mood: string;
+  bio: string;
+  image_url: string;
+  banner_url: string;
+  tags: string[];
+  similar_artists: Array<{ name: string; match: number; url: string }>;
+  sources: string[];
 }

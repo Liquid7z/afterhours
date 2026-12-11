@@ -1,24 +1,44 @@
 import React, { useEffect, useState } from "react";
 import {
   Bookmark,
+  Calendar,
   Disc3,
+  ExternalLink,
   Flame,
   Heart,
   History,
+  MapPin,
   Music,
   Pause,
   Play,
+  Radio,
   RefreshCw,
   Search,
   Share2,
   Sparkles,
   TrendingUp,
+  X,
 } from "lucide-react";
 import { api } from "../api/client";
 import { useAudioPlayer } from "../context/AudioPlayerContext";
-import type { DiscoverResponse, DiscoverSectionResponse, Track } from "../types/music";
+import type {
+  ArtistEnrichment,
+  DiscoverResponse,
+  DiscoverSectionResponse,
+  MusicEvent,
+  RadioStation,
+  Track,
+} from "../types/music";
 
-type DiscoverCategory = "all" | "bollywood_top" | "trending" | "classics" | "indie" | "punjabi" | "regional";
+type DiscoverCategory =
+  | "all"
+  | "bollywood_top"
+  | "trending"
+  | "classics"
+  | "indie"
+  | "punjabi"
+  | "regional"
+  | "live_radio";
 
 const CATEGORIES: Array<{ id: DiscoverCategory; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: "all", label: "All", icon: Sparkles },
@@ -28,7 +48,10 @@ const CATEGORIES: Array<{ id: DiscoverCategory; label: string; icon: React.FC<{ 
   { id: "indie", label: "Indie", icon: Disc3 },
   { id: "punjabi", label: "Punjabi", icon: TrendingUp },
   { id: "regional", label: "Regional", icon: Music },
+  { id: "live_radio", label: "Live Radio", icon: Radio },
 ];
+
+const RADIO_TAGS = ["bollywood", "hindi", "punjabi", "tamil", "indie", "ghazal"];
 
 function formatSyncTime(iso?: string | null): string {
   if (!iso) return "Auto-updated";
@@ -40,16 +63,52 @@ function formatSyncTime(iso?: string | null): string {
   return `Updated ${parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 }
 
+function stationToTrack(st: RadioStation): Track {
+  return {
+    id: st.id,
+    canonical_id: st.id,
+    external_source: "radio_browser",
+    external_id: st.external_id,
+    title: st.name,
+    artist: `${st.language || "Live"} • ${st.bitrate || 128}kbps ${st.codec || "MP3"}`,
+    album: "24/7 Live Radio",
+    genre: "Live Radio",
+    mood: "Live",
+    language: st.language || "Hindi",
+    region: st.country || "India",
+    state: "",
+    is_indian: true,
+    decade: "Live",
+    release_year: new Date().getFullYear(),
+    duration_sec: 0,
+    highlight_start_sec: 0,
+    stream_url: st.stream_url,
+    full_song_url: st.stream_url,
+    is_preview: false,
+    artwork_url: st.favicon || "",
+    license_note: "Live HTTPS Radio • Radio Browser",
+    attribution_url: st.homepage || "https://www.radio-browser.info",
+    tags: st.tags,
+    lyrics_moments: [],
+    trending_score: 90,
+    is_classic: false,
+    liked_by_me: false,
+    likes_count: 0,
+    source_attribution: st.source_attribution,
+  };
+}
+
 const TrackRow: React.FC<{
   track: Track;
   rank?: number;
   isCurrent: boolean;
   isPlaying: boolean;
   onPlay: () => void;
+  onInspectArtist: (artist: string) => void;
   onLike: (t: Track) => void;
   onSave: (t: Track) => void;
   onShare: (t: Track) => void;
-}> = ({ track, rank, isCurrent, isPlaying, onPlay, onLike, onSave, onShare }) => {
+}> = ({ track, rank, isCurrent, isPlaying, onPlay, onInspectArtist, onLike, onSave, onShare }) => {
   return (
     <div
       className={`group flex items-center justify-between gap-3 rounded-xl border p-3 transition ${
@@ -102,7 +161,14 @@ const TrackRow: React.FC<{
             )}
           </div>
           <div className="truncate text-xs text-[#A89F91]">
-            {track.artist} • {track.language || track.genre}
+            <button
+              type="button"
+              onClick={() => onInspectArtist(track.artist)}
+              className="hover:text-[#C8A253] hover:underline transition"
+            >
+              {track.artist}
+            </button>{" "}
+            • {track.language || track.genre}
           </div>
         </div>
       </div>
@@ -153,11 +219,20 @@ export const DiscoverView: React.FC<{
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  const [radioTag, setRadioTag] = useState("bollywood");
+  const [radioStations, setRadioStations] = useState<RadioStation[]>([]);
+  const [loadingRadio, setLoadingRadio] = useState(false);
+  const [events, setEvents] = useState<MusicEvent[]>([]);
+
+  const [artistModal, setArtistModal] = useState<ArtistEnrichment | null>(null);
+  const [loadingArtist, setLoadingArtist] = useState(false);
+
   const [searchQ, setSearchQ] = useState("");
   const [searchResults, setSearchResults] = useState<Track[] | null>(null);
   const [searching, setSearching] = useState(false);
 
   const loadDiscover = async (cat: DiscoverCategory, forceRefresh = false) => {
+    if (cat === "live_radio") return;
     if (forceRefresh) setRefreshing(true);
     else setLoading(true);
     try {
@@ -181,12 +256,28 @@ export const DiscoverView: React.FC<{
     void loadDiscover(category);
   }, [category]);
 
+  useEffect(() => {
+    api
+      .getMusicEvents("IN", 4)
+      .then((res) => setEvents(res.events || []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (category !== "live_radio") return;
+    setLoadingRadio(true);
+    api
+      .getRadioStations(radioTag, "IN", 14)
+      .then((res) => setRadioStations(res.stations || []))
+      .finally(() => setLoadingRadio(false));
+  }, [category, radioTag]);
+
   const handleRefreshAll = async () => {
     setRefreshing(true);
     try {
       const syncRes = await api.refreshCatalog();
       setLastSyncAt(syncRes.last_catalog_sync_at);
-      await loadDiscover(category, false);
+      await loadDiscover(category === "live_radio" ? "all" : category, false);
     } finally {
       setRefreshing(false);
     }
@@ -205,6 +296,18 @@ export const DiscoverView: React.FC<{
       setSearchResults(res.tracks);
     } finally {
       setSearching(false);
+    }
+  };
+
+  const inspectArtist = async (artistName: string) => {
+    setLoadingArtist(true);
+    try {
+      const info = await api.getArtistInfo(artistName);
+      setArtistModal(info);
+    } catch {
+      // ignore if offline
+    } finally {
+      setLoadingArtist(false);
     }
   };
 
@@ -293,6 +396,7 @@ export const DiscoverView: React.FC<{
                   isCurrent={currentTrack?.id === track.id}
                   isPlaying={isPlaying}
                   onPlay={() => playOrToggle(track, searchResults, idx)}
+                  onInspectArtist={inspectArtist}
                   onLike={onLike}
                   onSave={onSave}
                   onShare={onShare}
@@ -325,7 +429,89 @@ export const DiscoverView: React.FC<{
             })}
           </div>
 
-          {loading ? (
+          {category === "live_radio" ? (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F4EFE6]/10 pb-3">
+                <div>
+                  <h2 className="font-display text-2xl font-semibold text-[#F4EFE6]">24/7 Live Radio</h2>
+                  <p className="text-xs text-[#A89F91]">
+                    Verified HTTPS streams powered by Radio Browser Open Directory
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {RADIO_TAGS.map((tag) => (
+                    <button
+                      key={tag}
+                      onClick={() => setRadioTag(tag)}
+                      className={`rounded-full px-3 py-1 text-xs font-medium capitalize transition ${
+                        radioTag === tag
+                          ? "border border-[#C8A253] bg-[#C8A253]/20 text-[#E5C989]"
+                          : "border border-[#F4EFE6]/10 bg-[#14120F] text-[#A89F91] hover:text-[#F4EFE6]"
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {loadingRadio ? (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div key={i} className="h-20 animate-pulse rounded-xl bg-[#161411]" />
+                  ))}
+                </div>
+              ) : radioStations.length === 0 ? (
+                <div className="rounded-xl border border-[#F4EFE6]/10 bg-[#14120F] p-8 text-center text-sm text-[#A89F91]">
+                  No HTTPS stations available for this tag right now. Try another tag.
+                </div>
+              ) : (
+                <div className="grid gap-2.5 md:grid-cols-2">
+                  {radioStations.map((st, idx) => {
+                    const asTrack = stationToTrack(st);
+                    const stationTracks = radioStations.map(stationToTrack);
+                    const isCurr = currentTrack?.id === st.id;
+                    return (
+                      <div
+                        key={st.id}
+                        className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
+                          isCurr
+                            ? "border-[#C8A253]/60 bg-[#C8A253]/10"
+                            : "border-[#F4EFE6]/10 bg-[#14120F] hover:border-[#C8A253]/35"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#F4EFE6]/10 bg-[#1B1813]">
+                            {st.favicon ? (
+                              <img src={st.favicon} alt={st.name} className="h-full w-full object-cover" />
+                            ) : (
+                              <Radio className="h-5 w-5 text-[#C8A253]" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold text-[#F4EFE6]">{st.name}</div>
+                            <div className="truncate text-xs text-[#A89F91]">
+                              {st.language || "Hindi"} • {st.bitrate}kbps {st.codec}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => playOrToggle(asTrack, stationTracks, idx)}
+                          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-[#F4EFE6] text-[#0A0908] hover:bg-[#C8A253] transition"
+                        >
+                          {isCurr && isPlaying ? (
+                            <Pause className="h-4 w-4" />
+                          ) : (
+                            <Play className="h-4 w-4 fill-current ml-0.5" />
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ) : loading ? (
             <div className="grid gap-3 md:grid-cols-2">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="h-20 animate-pulse rounded-xl bg-[#161411]" />
@@ -383,7 +569,13 @@ export const DiscoverView: React.FC<{
                         <div className="truncate font-display text-base font-semibold text-[#F4EFE6]">
                           {track.title}
                         </div>
-                        <div className="truncate text-xs text-[#A89F91]">{track.artist}</div>
+                        <button
+                          type="button"
+                          onClick={() => inspectArtist(track.artist)}
+                          className="block max-w-full truncate text-left text-xs text-[#A89F91] hover:text-[#C8A253] hover:underline"
+                        >
+                          {track.artist}
+                        </button>
                         <div className="mt-2.5 flex items-center justify-between border-t border-[#F4EFE6]/[0.06] pt-2 text-[#8A8174]">
                           <span className="truncate text-[10px] uppercase tracking-wider">
                             {track.language || "Hindi"}
@@ -437,6 +629,7 @@ export const DiscoverView: React.FC<{
                       isCurrent={currentTrack?.id === track.id}
                       isPlaying={isPlaying}
                       onPlay={() => playOrToggle(track, trendingSongs, idx)}
+                      onInspectArtist={inspectArtist}
                       onLike={onLike}
                       onSave={onSave}
                       onShare={onShare}
@@ -444,6 +637,48 @@ export const DiscoverView: React.FC<{
                   ))}
                 </div>
               </section>
+
+              {/* Section 3: Compact Upcoming Music Events (Lineup Atlas / Ticketmaster) */}
+              {events.length > 0 && (
+                <section className="space-y-3">
+                  <div className="flex items-end justify-between border-b border-[#F4EFE6]/10 pb-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <Calendar className="h-4 w-4 text-[#C8A253]" />
+                      <h2 className="font-display text-2xl font-semibold text-[#F4EFE6]">Upcoming Music Events</h2>
+                    </div>
+                    <span className="text-[11px] text-[#8A8174]">Live festivals &amp; shows</span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {events.map((ev) => (
+                      <a
+                        key={ev.id}
+                        href={ev.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between gap-3 rounded-xl border border-[#F4EFE6]/10 bg-[#14120F] p-4 hover:border-[#C8A253]/35 transition"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-display text-base font-semibold text-[#F4EFE6]">
+                            {ev.title}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-2 text-xs text-[#A89F91]">
+                            <MapPin className="h-3 w-3 text-[#C8A253]" />
+                            <span className="truncate">
+                              {[ev.venue, ev.city].filter(Boolean).join(" • ") || ev.country}
+                            </span>
+                          </div>
+                          {ev.starts_at && (
+                            <div className="mt-1 text-[11px] text-[#8A8174]">
+                              {new Date(ev.starts_at).toLocaleDateString()} • {ev.source}
+                            </div>
+                          )}
+                        </div>
+                        <ExternalLink className="h-4 w-4 flex-shrink-0 text-[#C8A253]" />
+                      </a>
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
           ) : (
             <section className="space-y-4">
@@ -461,6 +696,7 @@ export const DiscoverView: React.FC<{
                     isCurrent={currentTrack?.id === track.id}
                     isPlaying={isPlaying}
                     onPlay={() => playOrToggle(track, sectionTracks, idx)}
+                    onInspectArtist={inspectArtist}
                     onLike={onLike}
                     onSave={onSave}
                     onShare={onShare}
@@ -470,6 +706,93 @@ export const DiscoverView: React.FC<{
             </section>
           )}
         </>
+      )}
+
+      {/* Artist Story Drawer Modal (TheAudioDB + MusicBrainz + Last.fm) */}
+      {(loadingArtist || artistModal) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-[#C8A253]/25 bg-[#14120F] p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#C8A253]">
+                  Artist Spotlight
+                </span>
+                <h3 className="font-display text-2xl font-semibold text-[#F4EFE6]">
+                  {loadingArtist ? "Loading artist profile..." : artistModal?.artist}
+                </h3>
+              </div>
+              <button
+                onClick={() => {
+                  setArtistModal(null);
+                  setLoadingArtist(false);
+                }}
+                className="rounded-full p-1.5 text-[#A89F91] hover:bg-[#F4EFE6]/10"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {!loadingArtist && artistModal && (
+              <div className="space-y-3">
+                <div className="flex items-center gap-4">
+                  {artistModal.image_url && (
+                    <img
+                      src={artistModal.image_url}
+                      alt={artistModal.artist}
+                      className="h-20 w-20 rounded-xl border border-[#C8A253]/30 object-cover flex-shrink-0"
+                    />
+                  )}
+                  <div className="space-y-1 text-xs text-[#A89F91]">
+                    {artistModal.country && <div>Origin: {artistModal.area ? `${artistModal.area}, ${artistModal.country}` : artistModal.country}</div>}
+                    {artistModal.genre && <div>Style: {artistModal.genre}</div>}
+                    {artistModal.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {artistModal.tags.slice(0, 5).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-full border border-[#C8A253]/25 bg-[#C8A253]/10 px-2.5 py-0.5 text-[10px] text-[#E5C989]"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {artistModal.bio ? (
+                  <p className="text-xs leading-relaxed text-[#D6CFC3] max-h-40 overflow-y-auto pr-1">
+                    {artistModal.bio}
+                  </p>
+                ) : (
+                  <p className="text-xs text-[#8A8174]">No biography returned from external metadata sources.</p>
+                )}
+                {artistModal.similar_artists.length > 0 && (
+                  <div className="pt-1">
+                    <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#A89F91]">
+                      Similar Artists
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {artistModal.similar_artists.map((sa) => (
+                        <button
+                          key={sa.name}
+                          onClick={() => void inspectArtist(sa.name)}
+                          className="rounded-full border border-[#F4EFE6]/15 bg-[#1B1813] px-3 py-1 text-xs text-[#F4EFE6] hover:border-[#C8A253]"
+                        >
+                          {sa.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {artistModal.sources.length > 0 && (
+                  <div className="border-t border-[#F4EFE6]/10 pt-2 text-[10px] text-[#8A8174]">
+                    Sources: {artistModal.sources.join(" • ")}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

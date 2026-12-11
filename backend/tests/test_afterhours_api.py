@@ -311,3 +311,145 @@ def test_discover_bollywood_top_trending_and_catalog_refresh(client: TestClient,
     disc_after = client.get("/api/music/discover?section=bollywood_top")
     assert disc_after.status_code == 200
     assert any(t["id"] == "itunes-999000111" for t in disc_after.json()["tracks"])
+
+
+def test_cross_provider_canonical_dedup_and_resilience():
+    from app.providers.base import compute_canonical_id, deduplicate_canonical_tracks
+
+    t_itunes = {
+        "id": "itunes:101",
+        "external_source": "itunes",
+        "external_id": "101",
+        "title": "Tum Hi Ho (From \"Aashiqui 2\")",
+        "artist": "Arijit Singh, Mithoon",
+        "is_preview": True,
+        "stream_url": "https://audio-ssl.itunes.apple.com/preview.m4a",
+        "trending_score": 88.0,
+        "category_tags": ["bollywood_top"],
+    }
+    t_audius = {
+        "id": "audius:999",
+        "external_source": "audius",
+        "external_id": "999",
+        "title": "Tum Hi Ho",
+        "artist": "Arijit Singh",
+        "is_preview": False,
+        "stream_url": "https://api.audius.co/v1/tracks/999/stream",
+        "full_song_url": "https://api.audius.co/v1/tracks/999/stream",
+        "duration_sec": 262,
+        "trending_score": 82.0,
+        "category_tags": ["full_song"],
+    }
+
+    assert compute_canonical_id(t_itunes["title"], t_itunes["artist"]) == compute_canonical_id(
+        t_audius["title"], t_audius["artist"]
+    )
+    merged = deduplicate_canonical_tracks([t_itunes, t_audius])
+    assert len(merged) == 1
+    winner = merged[0]
+    assert winner["id"] == "audius:999"
+    assert winner["is_preview"] is False
+    assert set(winner["available_sources"]) == {"itunes", "audius"}
+    assert set(winner["category_tags"]) == {"bollywood_top", "full_song"}
+
+
+def test_public_api_adapters_status_lyrics_radio_events_artist(client: TestClient, monkeypatch):
+    from app.services.music_catalog import MusicCatalogService
+
+    # 1. Provider registry status endpoint
+    st = client.get("/api/providers/status")
+    assert st.status_code == 200
+    st_body = st.json()
+    ids = {p["id"] for p in st_body["providers"]}
+    assert {"itunes", "audius", "radio_browser", "lrclib", "lyrics_ovh", "musicbrainz", "lineup_atlas"}.issubset(ids)
+
+    # 2. Lyrics fallback (LRCLIB / Lyrics.ovh) returns synced_lyrics & attribution cleanly
+    tracks = client.get("/api/music/discover?section=bollywood_top").json()["tracks"]
+    target_track = next((t for t in tracks if not t.get("synced_lyrics")), tracks[0])
+    tid = target_track["id"]
+
+    async def fake_lyrics_bundle(self, title: str, artist: str):
+        return {
+            "lyrics_licensed": False,
+            "lyrics_source": "lrclib",
+            "attribution": "Community LRC Lyrics • LRCLIB",
+            "synced_lyrics": [{"time_sec": 11, "line": "Hum tere bin ab reh nahi sakte", "mood_note": "Lyric"}],
+            "plain_lyrics": "Hum tere bin ab reh nahi sakte",
+        }
+
+    monkeypatch.setattr(MusicCatalogService, "fetch_lyrics_bundle", fake_lyrics_bundle)
+    lyr = client.get(f"/api/tracks/{tid}/lyrics")
+    assert lyr.status_code == 200
+    lyr_body = lyr.json()
+    assert lyr_body["lyrics_source"] == "lrclib"
+    assert len(lyr_body["synced_lyrics"]) == 1
+
+    # 3. Radio Browser filters to HTTPS live stations
+    async def fake_radio(self, *, tag="bollywood", country_code="IN", limit=16):
+        return [
+            {
+                "id": "radio:abc-1",
+                "external_source": "radio_browser",
+                "external_id": "abc-1",
+                "name": "Hindi Gold Radio",
+                "stream_url": "https://azuracast.vibesounds.in:8010/radio.mp3",
+                "homepage": "https://vibesounds.in",
+                "favicon": "",
+                "country": "India",
+                "language": "Hindi",
+                "codec": "MP3",
+                "bitrate": 128,
+                "tags": ["bollywood"],
+                "source_attribution": "Radio Browser Open Directory",
+            }
+        ]
+
+    monkeypatch.setattr(MusicCatalogService, "fetch_live_radio_stations", fake_radio)
+    rad = client.get("/api/radio/stations?tag=bollywood")
+    assert rad.status_code == 200
+    assert rad.json()["stations"][0]["stream_url"].startswith("https://")
+
+    # 4. Upcoming Events & Artist Enrichment endpoints
+    async def fake_events(self, *, country="IN", limit=12):
+        return [
+            {
+                "id": "lineup_atlas:1",
+                "title": "Sunburn Festival 2026",
+                "kind": "FESTIVAL",
+                "city": "Mumbai",
+                "country": "IN",
+                "venue": "Mahalaxmi Racecourse",
+                "starts_at": "2026-12-18T12:00:00.000Z",
+                "ends_at": "",
+                "url": "https://lineupatlas.com/events/sunburn",
+                "source": "Lineup Atlas",
+            }
+        ]
+
+    async def fake_artist(self, artist_name: str):
+        return {
+            "artist": artist_name,
+            "country": "IN",
+            "area": "Mumbai",
+            "mbid": "ed3f4831-e3e0-4dc0-9381-f5649e9df221",
+            "genre": "Bollywood",
+            "mood": "Romantic",
+            "bio": "Indian playback singer.",
+            "image_url": "",
+            "banner_url": "",
+            "tags": ["bollywood", "hindi"],
+            "similar_artists": [],
+            "sources": ["TheAudioDB", "MusicBrainz"],
+        }
+
+    monkeypatch.setattr(MusicCatalogService, "fetch_upcoming_events", fake_events)
+    monkeypatch.setattr(MusicCatalogService, "fetch_artist_enrichment", fake_artist)
+
+    ev = client.get("/api/events/music?country=IN")
+    assert ev.status_code == 200
+    assert ev.json()["events"][0]["city"] == "Mumbai"
+
+    art = client.get("/api/music/artist-info?artist=Arijit%20Singh")
+    assert art.status_code == 200
+    assert art.json()["country"] == "IN"
+    assert "MusicBrainz" in art.json()["sources"]

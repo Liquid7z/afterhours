@@ -57,6 +57,10 @@ async def lifespan(app: FastAPI):
         jamendo_client_id=settings.jamendo_client_id,
         youtube_api_key=settings.youtube_api_key,
         musixmatch_api_key=settings.musixmatch_api_key,
+        lastfm_api_key=settings.lastfm_api_key,
+        theaudiodb_api_key=settings.theaudiodb_api_key,
+        ticketmaster_api_key=settings.ticketmaster_api_key,
+        provider_timeout_sec=settings.afterhours_provider_timeout_sec,
     )
     app.state.storage_warning = None
     await store.init()

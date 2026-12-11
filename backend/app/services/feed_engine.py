@@ -3,6 +3,7 @@ import random
 from typing import Any
 
 from app.db.store import DatabaseStore
+from app.providers.base import compute_canonical_id, ensure_track_identity
 from app.services.music_catalog import MusicCatalogService
 from app.services.taste_intelligence import compute_taste_vectors, score_track_for_user
 
@@ -128,11 +129,18 @@ async def generate_deduped_feed(
         excluded.update(cooldown_ids)
         excluded.update(disliked_ids)
 
-    all_tracks = await store.list_tracks(limit=500)
+    all_tracks = [ensure_track_identity(t) for t in await store.list_tracks(limit=500)]
+    excluded_canon_ids = {
+        t["canonical_id"] for t in all_tracks if t["id"] in excluded
+    }
     if mode == "full_songs":
-        pool = [t for t in all_tracks if not t.get("is_preview") and t["id"] not in excluded]
+        pool = [
+            t
+            for t in all_tracks
+            if not t.get("is_preview") and t["id"] not in excluded and t["canonical_id"] not in excluded_canon_ids
+        ]
     else:
-        pool = [t for t in all_tracks if t["id"] not in excluded]
+        pool = [t for t in all_tracks if t["id"] not in excluded and t["canonical_id"] not in excluded_canon_ids]
 
     # Auto-replenish catalog dynamically if unseen pool is running low
     if len(pool) < limit and mode != "full_songs":
@@ -140,8 +148,9 @@ async def generate_deduped_feed(
         fresh = await catalog.fetch_fresh_discovery_batch(seed_idx=seed_idx)
         if fresh:
             await store.upsert_tracks(fresh)
-            all_tracks = await store.list_tracks(limit=500)
-            pool = [t for t in all_tracks if t["id"] not in excluded]
+            all_tracks = [ensure_track_identity(t) for t in await store.list_tracks(limit=500)]
+            excluded_canon_ids = {t["canonical_id"] for t in all_tracks if t["id"] in excluded}
+            pool = [t for t in all_tracks if t["id"] not in excluded and t["canonical_id"] not in excluded_canon_ids]
 
     if not pool:
         return {
@@ -152,10 +161,13 @@ async def generate_deduped_feed(
             "cooldown_hours": cooldown_hours,
         }
 
-    # Canonical deduplication of candidate pool
+    # Cross-provider canonical deduplication of candidate pool (prefer full songs & richer sources)
     dedup_map: dict[str, dict[str, Any]] = {}
     for t in pool:
-        dedup_map.setdefault(t["id"], t)
+        cid = t["canonical_id"]
+        prev = dedup_map.get(cid)
+        if prev is None or (prev.get("is_preview", True) and not t.get("is_preview", True)):
+            dedup_map[cid] = t
     candidates = list(dedup_map.values())
 
     if user and mode != "trending":

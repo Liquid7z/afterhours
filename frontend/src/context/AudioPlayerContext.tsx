@@ -56,7 +56,7 @@ export const AudioPlayerProvider: React.FC<{
 
   const logInteraction = useCallback(
     async (track: Track, eventType: string, listenSeconds: number, ratio: number) => {
-      if (!isAuthenticated) return;
+      if (!isAuthenticated || track.external_source === "radio_browser") return;
       try {
         const res = await api.recordInteraction({
           track_id: track.id,
@@ -76,13 +76,11 @@ export const AudioPlayerProvider: React.FC<{
   useEffect(() => {
     const audio = new Audio();
     audio.preload = "auto";
-    audio.crossOrigin = "anonymous";
     audio.volume = 0.92;
     audioRef.current = audio;
 
     const pre = new Audio();
     pre.preload = "auto";
-    pre.crossOrigin = "anonymous";
     pre.muted = true;
     preloadRef.current = pre;
 

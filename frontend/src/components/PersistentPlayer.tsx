@@ -43,6 +43,7 @@ export const PersistentPlayer: React.FC<{
 
   if (!currentTrack) return null;
 
+  const isRadio = currentTrack.external_source === "radio_browser";
   const isFullAudio = !currentTrack.is_preview || Boolean(currentTrack.full_song_url);
 
   return (
@@ -72,7 +73,13 @@ export const PersistentPlayer: React.FC<{
                       : "border border-[#C8A253]/30 bg-[#C8A253]/12 text-[#E5C989]"
                   }`}
                 >
-                  {playbackMode === "highlight" ? "30s Highlight" : isFullAudio ? "Full Song" : "30s Preview"}
+                  {isRadio
+                    ? "LIVE RADIO"
+                    : playbackMode === "highlight"
+                      ? "30s Highlight"
+                      : isFullAudio
+                        ? "Full Song"
+                        : "30s Preview"}
                 </span>
               </div>
               <div className="truncate text-xs text-[#A89F91]">
@@ -81,18 +88,25 @@ export const PersistentPlayer: React.FC<{
             </div>
           </button>
 
-          <div className="hidden md:flex flex-1 max-w-xs items-center gap-2 text-[11px] text-[#A89F91]">
-            <span className="tabular-nums">{fmt(currentTime)}</span>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, duration)}
-              value={Math.min(currentTime, duration)}
-              onChange={(e) => seekTo(Number(e.target.value))}
-              className="h-1 w-full cursor-pointer accent-[#C8A253]"
-            />
-            <span className="tabular-nums">{fmt(duration)}</span>
-          </div>
+          {isRadio ? (
+            <div className="hidden md:flex flex-1 max-w-xs items-center justify-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#C8A253]">
+              <span className="h-2 w-2 rounded-full bg-[#C8A253] animate-pulse" />
+              Live Broadcast
+            </div>
+          ) : (
+            <div className="hidden md:flex flex-1 max-w-xs items-center gap-2 text-[11px] text-[#A89F91]">
+              <span className="tabular-nums">{fmt(currentTime)}</span>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, duration)}
+                value={Math.min(currentTime, duration)}
+                onChange={(e) => seekTo(Number(e.target.value))}
+                className="h-1 w-full cursor-pointer accent-[#C8A253]"
+              />
+              <span className="tabular-nums">{fmt(duration)}</span>
+            </div>
+          )}
 
           <div className="flex items-center gap-1">
             <button onClick={() => onLike(currentTrack)} className="rounded-full p-2 text-[#A89F91] hover:bg-[#F4EFE6]/10 hover:text-[#F4EFE6]">

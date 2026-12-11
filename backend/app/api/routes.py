@@ -12,6 +12,7 @@ from app.api.deps import get_catalog, get_current_user, get_optional_user, get_s
 from app.core.config import Settings, get_settings
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db.store import DatabaseStore
+from app.providers.base import deduplicate_canonical_tracks, ensure_track_identity
 from app.models.schemas import (
     AuthResponse,
     InteractionCreate,
@@ -78,7 +79,7 @@ async def _hydrate_tracks(
     disliked_set = set(await store.get_disliked_track_ids(user_id)) if user_id else set()
     return [
         {
-            **t,
+            **ensure_track_identity(t),
             "liked_by_me": t["id"] in liked_set,
             "disliked_by_me": t["id"] in disliked_set,
             "likes_count": like_counts.get(t["id"], 0),
@@ -95,11 +96,25 @@ async def health(
 ) -> dict[str, Any]:
     tracks = await store.list_tracks(limit=500)
     full_count = len([t for t in tracks if not t.get("is_preview")])
-    sources = ["Audius Open Audio (Full Songs)", "Internet Archive Open Music (Full Songs)", "Apple iTunes India Top Songs RSS"]
+    sources = [
+        "Audius Open Audio (Full Songs)",
+        "Internet Archive Open Music (Full Songs)",
+        "Apple iTunes India Top Songs RSS",
+        "Radio Browser (Live HTTPS Streams)",
+        "LRCLIB + Lyrics.ovh (Lyrics)",
+        "MusicBrainz + TheAudioDB (Metadata)",
+        "Lineup Atlas (Live Events)",
+    ]
     if settings.youtube_api_key:
         sources.append("YouTube Data API v3 (Official India Chart & Embed)")
     if settings.jamendo_client_id:
         sources.append("Jamendo Creative Commons (Full Songs)")
+    if settings.lastfm_api_key:
+        sources.append("Last.fm (Similar Artists & Tags)")
+    if settings.musixmatch_api_key:
+        sources.append("Musixmatch (Licensed Synced Lyrics)")
+    if settings.ticketmaster_api_key:
+        sources.append("Ticketmaster Discovery (Events)")
     return {
         "status": "ok",
         "brand": "AFTERHOURS",
@@ -112,6 +127,42 @@ async def health(
         "full_song_tracks": full_count,
         "last_catalog_sync_at": getattr(request.app.state, "last_catalog_sync_at", None),
     }
+
+
+@router.get("/providers/status")
+async def providers_status(
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    return catalog.get_provider_status()
+
+
+@router.get("/music/artist-info")
+async def get_artist_info(
+    artist: str = Query(min_length=1, max_length=120),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    return await catalog.fetch_artist_enrichment(artist)
+
+
+@router.get("/radio/stations")
+async def get_live_radio_stations(
+    tag: str = Query(default="bollywood", max_length=40),
+    country_code: str = Query(default="IN", max_length=4),
+    limit: int = Query(default=12, ge=1, le=30),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    stations = await catalog.fetch_live_radio_stations(tag=tag, country_code=country_code, limit=limit)
+    return {"tag": tag, "country_code": country_code, "stations": stations, "source": "Radio Browser"}
+
+
+@router.get("/events/music")
+async def get_music_events(
+    country: str = Query(default="IN", max_length=4),
+    limit: int = Query(default=10, ge=1, le=25),
+    catalog: MusicCatalogService = Depends(get_catalog),
+) -> dict[str, Any]:
+    events = await catalog.fetch_upcoming_events(country=country, limit=limit)
+    return {"country": country, "events": events}
 
 
 # ---------------- AUTH & INTERESTS ----------------
@@ -287,20 +338,20 @@ async def get_simple_discover(
             request.app.state.last_catalog_sync_at = datetime.now(timezone.utc).isoformat()
 
     uid = user["id"] if user else None
-    bollywood = await store.list_tracks(genre="Bollywood", limit=24)
+    bollywood = deduplicate_canonical_tracks(await store.list_tracks(genre="Bollywood", limit=36))
     if len(bollywood) < 8:
         fetched_bw = await catalog.fetch_bollywood_top_played(limit=20)
         if fetched_bw:
             await store.upsert_tracks(fetched_bw)
-            bollywood = await store.list_tracks(genre="Bollywood", limit=24)
+            bollywood = deduplicate_canonical_tracks(await store.list_tracks(genre="Bollywood", limit=36))
 
-    trending = await store.list_tracks(is_classic=False, limit=30)
+    trending = deduplicate_canonical_tracks(await store.list_tracks(is_classic=False, limit=45))
     trending.sort(key=lambda t: (t.get("chart_rank") is None, t.get("chart_rank") or 999, -t.get("trending_score", 0)))
 
-    classics = await store.list_tracks(is_classic=True, limit=24)
-    indie = await store.list_tracks(genre="Indian Indie", limit=20)
-    punjabi = await store.list_tracks(language="Punjabi", limit=20)
-    regional = await store.list_tracks(category_tag="regional_india", limit=24)
+    classics = deduplicate_canonical_tracks(await store.list_tracks(is_classic=True, limit=30))
+    indie = deduplicate_canonical_tracks(await store.list_tracks(genre="Indian Indie", limit=28))
+    punjabi = deduplicate_canonical_tracks(await store.list_tracks(language="Punjabi", limit=28))
+    regional = deduplicate_canonical_tracks(await store.list_tracks(category_tag="regional_india", limit=32))
 
     section_map = {
         "bollywood_top": bollywood,
@@ -567,12 +618,12 @@ async def search_music(
     by_id = {t["id"]: t for t in local_matches}
     for t in live_tracks:
         by_id.setdefault(t["id"], t)
-    combined = sorted(
-        by_id.values(),
+    combined = deduplicate_canonical_tracks(list(by_id.values()))
+    combined.sort(
         key=lambda x: (not x.get("is_preview", False), bool(x.get("is_indian", True)), x.get("trending_score", 0)),
         reverse=True,
-    )[:30]
-    return {"tracks": await _hydrate_tracks(store, combined, user["id"] if user else None)}
+    )
+    return {"tracks": await _hydrate_tracks(store, combined[:30], user["id"] if user else None)}
 
 
 @router.post("/interactions")
@@ -650,25 +701,41 @@ async def get_track_lyrics(
     track = await store.get_track(track_id)
     if not track:
         raise HTTPException(status_code=404, detail="Track not found")
-    if track.get("lyrics_licensed") and track.get("synced_lyrics"):
+    if track.get("synced_lyrics") and len(track["synced_lyrics"]) >= 3:
         return {
             "track_id": track_id,
-            "lyrics_licensed": True,
+            "lyrics_licensed": bool(track.get("lyrics_licensed", False)),
+            "lyrics_source": "musixmatch" if track.get("lyrics_licensed") else "cached",
+            "attribution": "Licensed Time-Synced Lyrics" if track.get("lyrics_licensed") else "Cached Lyrics",
             "synced_lyrics": track["synced_lyrics"],
             "lyrics_moments": track.get("lyrics_moments", []),
         }
-    ok, lines = await catalog.fetch_licensed_synced_lyrics(track["title"], track["artist"])
-    if ok and lines:
-        await store.upsert_tracks([{**track, "lyrics_licensed": True, "synced_lyrics": lines}])
+    bundle = await catalog.fetch_lyrics_bundle(track["title"], track["artist"])
+    if bundle and bundle.get("synced_lyrics"):
+        # Persist licensed or cached LRC moments cleanly without changing existing columns
+        await store.upsert_tracks(
+            [
+                {
+                    **track,
+                    "lyrics_licensed": bool(bundle.get("lyrics_licensed", False)),
+                    "synced_lyrics": bundle["synced_lyrics"],
+                }
+            ]
+        )
         return {
             "track_id": track_id,
-            "lyrics_licensed": True,
-            "synced_lyrics": lines,
+            "lyrics_licensed": bool(bundle.get("lyrics_licensed", False)),
+            "lyrics_source": bundle.get("lyrics_source", "lrclib"),
+            "attribution": bundle.get("attribution", ""),
+            "synced_lyrics": bundle["synced_lyrics"],
+            "plain_lyrics": bundle.get("plain_lyrics", ""),
             "lyrics_moments": track.get("lyrics_moments", []),
         }
     return {
         "track_id": track_id,
         "lyrics_licensed": False,
+        "lyrics_source": "none",
+        "attribution": "Track Story & Listening Cues",
         "synced_lyrics": [],
         "lyrics_moments": track.get("lyrics_moments", []),
     }

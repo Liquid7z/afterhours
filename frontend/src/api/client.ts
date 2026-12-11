@@ -1,10 +1,13 @@
 import type {
+  ArtistEnrichment,
   AuthResponse,
   DiscoverResponse,
   DiscoverSectionResponse,
   FeedPageResponse,
   IndianStateInfo,
+  MusicEvent,
   PrivacySettings,
+  RadioStation,
   SingerCard,
   TasteMatch,
   TasteProfile,
@@ -147,9 +150,31 @@ export const api = {
     request<{ disliked: boolean }>(`/api/tracks/${encodeURIComponent(trackId)}/dislike`, { method: "POST" }),
 
   getTrackLyrics: (trackId: string) =>
-    request<{ track_id: string; lyrics_licensed: boolean; synced_lyrics: TrackMoment[]; lyrics_moments: TrackMoment[] }>(
-      `/api/tracks/${encodeURIComponent(trackId)}/lyrics`,
+    request<{
+      track_id: string;
+      lyrics_licensed: boolean;
+      lyrics_source?: string;
+      attribution?: string;
+      plain_lyrics?: string;
+      synced_lyrics: TrackMoment[];
+      lyrics_moments: TrackMoment[];
+    }>(`/api/tracks/${encodeURIComponent(trackId)}/lyrics`),
+
+  getRadioStations: (tag = "bollywood", countryCode = "IN", limit = 12) =>
+    request<{ tag: string; country_code: string; stations: RadioStation[]; source: string }>(
+      `/api/radio/stations?tag=${encodeURIComponent(tag)}&country_code=${encodeURIComponent(countryCode)}&limit=${limit}`,
     ),
+
+  getMusicEvents: (country = "IN", limit = 10) =>
+    request<{ country: string; events: MusicEvent[] }>(
+      `/api/events/music?country=${encodeURIComponent(country)}&limit=${limit}`,
+    ),
+
+  getArtistInfo: (artist: string) =>
+    request<ArtistEnrichment>(`/api/music/artist-info?artist=${encodeURIComponent(artist)}`),
+
+  getProvidersStatus: () =>
+    request<{ cache_entries: number; providers: Array<Record<string, unknown>> }>("/api/providers/status"),
 
   saveTrack: (trackId: string) =>
     request<{ saved: boolean }>(`/api/tracks/${encodeURIComponent(trackId)}/save`, { method: "POST" }),

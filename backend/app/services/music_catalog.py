@@ -6,6 +6,12 @@ from typing import Any
 from urllib.parse import quote
 import httpx
 
+from app.providers.base import deduplicate_canonical_tracks, ensure_track_identity
+from app.providers.enrichment_providers import ArtistEnrichmentCoordinator
+from app.providers.lyrics_providers import LyricsCoordinator
+from app.providers.radio_events_providers import RadioEventsCoordinator
+from app.providers.resilience import ResilientHttpClient
+
 logger = logging.getLogger("afterhours.catalog")
 
 MOOD_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -203,16 +209,65 @@ def parse_timestamped_lyrics(text: str) -> list[dict[str, Any]]:
 
 
 class MusicCatalogService:
-    def __init__(self, jamendo_client_id: str = "", youtube_api_key: str = "", musixmatch_api_key: str = ""):
+    def __init__(
+        self,
+        jamendo_client_id: str = "",
+        youtube_api_key: str = "",
+        musixmatch_api_key: str = "",
+        lastfm_api_key: str = "",
+        theaudiodb_api_key: str = "",
+        ticketmaster_api_key: str = "",
+        provider_timeout_sec: float = 12.0,
+    ):
         self.jamendo_client_id = jamendo_client_id.strip()
         self.youtube_api_key = youtube_api_key.strip()
         self.musixmatch_api_key = musixmatch_api_key.strip()
-        self._client = httpx.AsyncClient(timeout=14.0)
+        self.lastfm_api_key = lastfm_api_key.strip()
+        self.theaudiodb_api_key = theaudiodb_api_key.strip()
+        self.ticketmaster_api_key = ticketmaster_api_key.strip()
+
+        self.http = ResilientHttpClient(timeout_sec=provider_timeout_sec)
+        self._client = self.http._client
         self._itunes_sem = asyncio.Semaphore(3)
         self._archive_sem = asyncio.Semaphore(3)
 
+        self.lyrics = LyricsCoordinator(self.http, musixmatch_api_key=self.musixmatch_api_key)
+        self.enrichment = ArtistEnrichmentCoordinator(
+            self.http,
+            theaudiodb_key=self.theaudiodb_api_key,
+            lastfm_key=self.lastfm_api_key,
+        )
+        self.radio_events = RadioEventsCoordinator(
+            self.http,
+            ticketmaster_api_key=self.ticketmaster_api_key,
+        )
+
     async def close(self) -> None:
-        await self._client.aclose()
+        await self.http.close()
+
+    def get_provider_status(self) -> dict[str, Any]:
+        breaker_snapshot = self.http.breaker.snapshot()
+        return {
+            "cache_entries": len(self.http.cache),
+            "circuits": breaker_snapshot,
+            "providers": [
+                {"id": "itunes", "name": "Apple iTunes Search & Top Songs RSS", "category": "discovery", "auth": "none", "enabled": True, "playback": "30s_preview", "rate_limit": "4 req/s"},
+                {"id": "audius", "name": "Audius Open Audio", "category": "streaming", "auth": "none", "enabled": True, "playback": "full_song", "rate_limit": "8 req/s"},
+                {"id": "internet_archive", "name": "Internet Archive Open Audio", "category": "streaming", "auth": "none", "enabled": True, "playback": "full_song", "rate_limit": "4 req/s"},
+                {"id": "radio_browser", "name": "Radio Browser Open Directory", "category": "live_radio", "auth": "none", "enabled": True, "playback": "live_https_stream", "rate_limit": "5 req/s"},
+                {"id": "lrclib", "name": "LRCLIB Open Synced Lyrics", "category": "lyrics", "auth": "none", "enabled": True, "playback": "metadata_lrc", "rate_limit": "5 req/s"},
+                {"id": "lyrics_ovh", "name": "Lyrics.ovh Plain Lyrics", "category": "lyrics", "auth": "none", "enabled": True, "playback": "metadata_plain", "rate_limit": "4 req/s"},
+                {"id": "musicbrainz", "name": "MusicBrainz WS/2", "category": "metadata", "auth": "none (User-Agent)", "enabled": True, "playback": "metadata_only", "rate_limit": "1 req/1.15s"},
+                {"id": "listenbrainz", "name": "ListenBrainz + Cover Art Archive", "category": "charts_artwork", "auth": "none", "enabled": True, "playback": "metadata_artwork", "rate_limit": "4 req/s"},
+                {"id": "theaudiodb", "name": "TheAudioDB Artist Info", "category": "artist_enrichment", "auth": "test_key_123" if not self.theaudiodb_api_key else "apiKey", "enabled": True, "playback": "metadata_artwork", "rate_limit": "2 req/s"},
+                {"id": "lineup_atlas", "name": "Lineup Atlas Concerts & Festivals", "category": "events", "auth": "none (proxied)", "enabled": True, "playback": "events_only", "rate_limit": "3 req/s"},
+                {"id": "youtube", "name": "YouTube Data API v3", "category": "charts_embed", "auth": "apiKey", "enabled": bool(self.youtube_api_key), "playback": "official_embed", "rate_limit": "10k units/day"},
+                {"id": "jamendo", "name": "Jamendo Creative Commons", "category": "streaming", "auth": "client_id", "enabled": bool(self.jamendo_client_id), "playback": "full_song_cc", "rate_limit": "5 req/s"},
+                {"id": "musixmatch", "name": "Musixmatch Licensed Lyrics", "category": "lyrics", "auth": "apiKey", "enabled": bool(self.musixmatch_api_key), "playback": "licensed_lrc", "rate_limit": "2k req/day"},
+                {"id": "lastfm", "name": "Last.fm Similar Artists & Tags", "category": "recommendations", "auth": "apiKey", "enabled": bool(self.lastfm_api_key), "playback": "metadata_similarity", "rate_limit": "4 req/s"},
+                {"id": "ticketmaster", "name": "Ticketmaster Discovery Events", "category": "events", "auth": "apiKey", "enabled": bool(self.ticketmaster_api_key), "playback": "events_only", "rate_limit": "5k req/day"},
+            ],
+        }
 
     def _normalize_audius_track(
         self, raw: dict[str, Any], force_indian: bool = False, state_hint: str = "", category_tags: list[str] | None = None
@@ -808,47 +863,31 @@ class MusicCatalogService:
             self.fetch_audius_trending(limit=8),
             return_exceptions=True,
         )
-        deduped: dict[str, dict[str, Any]] = {}
-        for t in yt_tracks:
-            deduped[t["id"]] = t
+        combined: list[dict[str, Any]] = list(yt_tracks)
         for batch in results:
             if isinstance(batch, Exception):
                 continue
-            for track in batch:
-                existing = deduped.get(track["id"])
-                if existing:
-                    existing["category_tags"] = list(dict.fromkeys([*existing.get("category_tags", []), *track.get("category_tags", [])]))
-                    if track.get("chart_rank") and not existing.get("chart_rank"):
-                        existing["chart_rank"] = track["chart_rank"]
-                        existing["chart_source"] = track["chart_source"]
-                else:
-                    deduped[track["id"]] = track
-        return list(deduped.values())
+            combined.extend(batch)
+        return deduplicate_canonical_tracks(combined)
+
+    async def fetch_lyrics_bundle(self, title: str, artist: str) -> dict[str, Any] | None:
+        return await self.lyrics.fetch_best_lyrics(title, artist)
 
     async def fetch_licensed_synced_lyrics(self, title: str, artist: str) -> tuple[bool, list[dict[str, Any]]]:
         """Fetch authorized time-synced lyrics only when MUSIXMATCH_API_KEY is configured."""
-        if not self.musixmatch_api_key:
-            return False, []
-        try:
-            r = await self._client.get(
-                "https://api.musixmatch.com/ws/1.1/matcher.subtitle.get",
-                params={
-                    "q_track": title,
-                    "q_artist": artist,
-                    "f_subtitle_length": 0,
-                    "f_subtitle_length_max_deviation": 0,
-                    "subtitle_format": "lrc",
-                    "apikey": self.musixmatch_api_key,
-                },
-            )
-            r.raise_for_status()
-            body = r.json().get("message", {}).get("body", {})
-            sub = body.get("subtitle", {}).get("subtitle_body", "")
-            lines = parse_timestamped_lyrics(sub)
-            return bool(lines), lines
-        except Exception as exc:
-            logger.warning("Musixmatch synced lyrics fetch failed: %s", exc)
-            return False, []
+        res = await self.lyrics.musixmatch.fetch_lyrics(title, artist)
+        if res and res.get("lyrics_licensed"):
+            return True, res["synced_lyrics"]
+        return False, []
+
+    async def fetch_artist_enrichment(self, artist_name: str) -> dict[str, Any]:
+        return await self.enrichment.get_artist_profile(artist_name)
+
+    async def fetch_live_radio_stations(self, *, tag: str = "bollywood", country_code: str = "IN", limit: int = 16) -> list[dict[str, Any]]:
+        return await self.radio_events.radio.get_stations(tag=tag, country_code=country_code, limit=limit)
+
+    async def fetch_upcoming_events(self, *, country: str = "IN", limit: int = 12) -> list[dict[str, Any]]:
+        return await self.radio_events.get_upcoming_events(country=country, limit=limit)
 
     async def fetch_bollywood_top_played(self, limit: int = 24) -> list[dict[str, Any]]:
         """Fetch top played Bollywood songs across Arijit Singh, Pritam, Shreya Ghoshal, AR Rahman, and current chart hits."""
@@ -873,15 +912,15 @@ class MusicCatalogService:
             self.fetch_audius_search("bollywood", limit=8, force_indian=True, category_tags=["bollywood_top", "full_song"]),
             return_exceptions=True,
         )
-        deduped: dict[str, dict[str, Any]] = {}
+        combined: list[dict[str, Any]] = []
         for batch in results:
             if isinstance(batch, Exception):
                 continue
             for idx, t in enumerate(batch):
                 t["genre"] = "Bollywood" if "hindi" in t.get("language", "").lower() or "bollywood" in t.get("title", "").lower() else t["genre"]
                 t["trending_score"] = max(float(t.get("trending_score", 70.0)), 96.0 - idx * 1.1)
-                deduped.setdefault(t["id"], t)
-        ranked = sorted(deduped.values(), key=lambda x: x.get("trending_score", 0), reverse=True)
+                combined.append(t)
+        ranked = sorted(deduplicate_canonical_tracks(combined), key=lambda x: x.get("trending_score", 0), reverse=True)
         return ranked[:limit]
 
     async def refresh_all_songs(self) -> list[dict[str, Any]]:
@@ -896,23 +935,12 @@ class MusicCatalogService:
             self.fetch_itunes_search("Anuv Jain", country="in", limit=6, language_hint="Hindi", is_indian_hint=True, category_tags=["emerging_indie"]),
             return_exceptions=True,
         )
-        deduped: dict[str, dict[str, Any]] = {}
-        for t in yt_tracks:
-            deduped[t["id"]] = t
+        combined: list[dict[str, Any]] = list(yt_tracks)
         for batch in batches:
             if isinstance(batch, Exception):
                 continue
-            for t in batch:
-                existing = deduped.get(t["id"])
-                if existing:
-                    existing["category_tags"] = list(dict.fromkeys([*existing.get("category_tags", []), *t.get("category_tags", [])]))
-                    existing["trending_score"] = max(existing.get("trending_score", 0), t.get("trending_score", 0))
-                    if t.get("chart_rank") and not existing.get("chart_rank"):
-                        existing["chart_rank"] = t["chart_rank"]
-                        existing["chart_source"] = t["chart_source"]
-                else:
-                    deduped[t["id"]] = t
-        return list(deduped.values())
+            combined.extend(batch)
+        return deduplicate_canonical_tracks(combined)
 
     async def fetch_fresh_discovery_batch(self, seed_idx: int = 0) -> list[dict[str, Any]]:
         """Expand catalog dynamically with diverse Indian regional, indie, classic, and international tracks."""
@@ -943,13 +971,12 @@ class MusicCatalogService:
         ]
         coros.append(self.fetch_audius_search(["indie lofi", "synthwave", "indian fusion"][seed_idx % 3], limit=6))
         batches = await asyncio.gather(*coros, return_exceptions=True)
-        deduped: dict[str, dict[str, Any]] = {}
+        combined: list[dict[str, Any]] = []
         for batch in batches:
             if isinstance(batch, Exception):
                 continue
-            for t in batch:
-                deduped[t["id"]] = t
-        return list(deduped.values())
+            combined.extend(batch)
+        return deduplicate_canonical_tracks(combined)
 
     async def search_all_sources(self, query: str) -> list[dict[str, Any]]:
         results = await asyncio.gather(
@@ -959,10 +986,9 @@ class MusicCatalogService:
             self.fetch_jamendo_tracks(query, limit=4),
             return_exceptions=True,
         )
-        deduped: dict[str, dict[str, Any]] = {}
+        combined: list[dict[str, Any]] = []
         for batch in results:
             if isinstance(batch, Exception):
                 continue
-            for track in batch:
-                deduped.setdefault(track["id"], track)
-        return list(deduped.values())
+            combined.extend(batch)
+        return deduplicate_canonical_tracks(combined)
